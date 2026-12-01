@@ -1234,7 +1234,7 @@ fn typed_diagnostics_mask_the_initialized_token_before_any_request() {
         return;
     }
     let (session, events) =
-        captured_session(ProviderPlan::state_only().session_builder("github", None, None));
+        captured_session(ProviderPlan::state_only().test_session_builder("github", None, None));
     let diagnostics = ProviderDiagnostics::from_session(&session);
     let mut provider = uninitialized_provider([]);
     provider.diagnostics = Some(diagnostics.clone());
@@ -1432,7 +1432,6 @@ fn schema_use_default_is_provider_populated_bool() {
 
 #[test]
 fn schema_rejects_authored_use_default() {
-    use carina_core::resource::knowledge::KnowledgeContext;
     use carina_core::test_utils::admit_resource_attributes;
     use carina_plugin_sdk::core::provider::{
         BoxFuture, CanonicalProviderConfigAttributes, InitializeOutcomeMint, ProviderFactory,
@@ -1450,10 +1449,6 @@ fn schema_rejects_authored_use_default() {
 
         fn display_name(&self) -> &str {
             "GitHub"
-        }
-
-        fn provider_config_attribute_types(&self) -> ValidatedConfigSchema {
-            self.0.config().clone()
         }
 
         fn validate_config(
@@ -1493,33 +1488,15 @@ fn schema_rejects_authored_use_default() {
     let resolver = provider_custom_types_from_factories(std::sync::Arc::new(vec![Box::new(
         SchemaFactory(cache),
     )]));
-    let mut attrs: std::collections::HashMap<String, CoreValue> =
-        std::collections::HashMap::from([(
-            "repository".into(),
-            CoreValue::Concrete(ConcreteValue::String(REPOSITORY.into())),
-        )]);
-    let classified = attrs
-        .iter()
-        .map(|(name, value)| {
-            let value = value.knowledge(&KnowledgeContext::validation()).unwrap();
-            (name.clone(), value.into_classification())
-        })
-        .collect();
-    admit_resource_attributes(schema, &classified, &|_| false, &resolver).unwrap();
+    let repository: CoreValue = CoreValue::Concrete(ConcreteValue::String(REPOSITORY.into()));
+    let mut attrs = [("repository".into(), repository)].into_iter().collect();
+    admit_resource_attributes(schema, &attrs, &|_| false, &resolver).unwrap();
     for value in [true, false] {
         attrs.insert(
             "use_default".into(),
             CoreValue::Concrete(ConcreteValue::Bool(value)),
         );
-        let classified = attrs
-            .iter()
-            .map(|(name, value)| {
-                let value = value.knowledge(&KnowledgeContext::validation()).unwrap();
-                (name.clone(), value.into_classification())
-            })
-            .collect();
-        let errors =
-            admit_resource_attributes(schema, &classified, &|_| false, &resolver).unwrap_err();
+        let errors = admit_resource_attributes(schema, &attrs, &|_| false, &resolver).unwrap_err();
         assert!(errors.iter().any(
             |error| matches!(error, TypeError::ReadOnlyAttribute { name } if name == "use_default")
         ));
