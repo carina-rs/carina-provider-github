@@ -195,7 +195,7 @@ fn normalize_desired_inserts_use_default_for_absent_known_and_deferred_keys() {
         (Some(known.clone()), false),
         (
             Some(CoreValue::Deferred(DeferredValue::Secret(
-                Box::new(known).into(),
+                carina_core::resource::SecretPayload::from_observation(known),
             ))),
             false,
         ),
@@ -223,7 +223,7 @@ fn normalize_desired_keeps_existing_use_default() {
             None,
             Some(known.clone()),
             Some(CoreValue::Deferred(DeferredValue::Secret(
-                Box::new(known.clone()).into(),
+                carina_core::resource::SecretPayload::from_observation(known.clone()),
             ))),
         ] {
             let existing = CoreValue::Concrete(ConcreteValue::Bool(existing));
@@ -240,7 +240,9 @@ fn normalize_desired_keeps_existing_use_default() {
 #[test]
 fn normalize_desired_preserves_deferred_use_default() {
     let existing = CoreValue::Deferred(DeferredValue::Secret(
-        Box::new(CoreValue::Concrete(ConcreteValue::Bool(true))).into(),
+        carina_core::resource::SecretPayload::from_observation(CoreValue::Concrete(
+            ConcreteValue::Bool(true),
+        )),
     ));
     let resource = normalize_desired_resource("actions.OidcSubject", None, Some(existing.clone()));
     assert_eq!(resource.attributes["use_default"], existing);
