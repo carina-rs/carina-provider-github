@@ -89,7 +89,7 @@ checksum = "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04"
 [[package]]
 name = "carina-core"
 version = "0.15.0"
-source = "git+https://github.com/carina-rs/carina?rev=115ca4e49d6c73698a5f283d7e5138d73f158743#115ca4e49d6c73698a5f283d7e5138d73f158743"
+source = "git+https://github.com/carina-rs/carina?rev=00dd85fabfea5608867e81d1169d9b8017461a19#00dd85fabfea5608867e81d1169d9b8017461a19"
 dependencies = [
  "argon2",
  "carina-provider-protocol",
@@ -123,7 +123,7 @@ dependencies = [
 [[package]]
 name = "carina-docgen"
 version = "0.11.0"
-source = "git+https://github.com/carina-rs/carina-provider-aws?rev=a58f1c3e65146f9a1a7526f774d9d42896ec96a3#a58f1c3e65146f9a1a7526f774d9d42896ec96a3"
+source = "git+https://github.com/carina-rs/carina-provider-aws?rev=481f2ddcf5f9b7f677b4b64c33cd86c059535c09#481f2ddcf5f9b7f677b4b64c33cd86c059535c09"
 dependencies = [
  "anyhow",
  "carina-core",
@@ -135,7 +135,7 @@ dependencies = [
 [[package]]
 name = "carina-plugin-bindings-diagnostics"
 version = "0.15.0"
-source = "git+https://github.com/carina-rs/carina?rev=115ca4e49d6c73698a5f283d7e5138d73f158743#115ca4e49d6c73698a5f283d7e5138d73f158743"
+source = "git+https://github.com/carina-rs/carina?rev=00dd85fabfea5608867e81d1169d9b8017461a19#00dd85fabfea5608867e81d1169d9b8017461a19"
 dependencies = [
  "wit-bindgen 0.54.0",
 ]
@@ -143,7 +143,7 @@ dependencies = [
 [[package]]
 name = "carina-plugin-bindings-http"
 version = "0.15.0"
-source = "git+https://github.com/carina-rs/carina?rev=115ca4e49d6c73698a5f283d7e5138d73f158743#115ca4e49d6c73698a5f283d7e5138d73f158743"
+source = "git+https://github.com/carina-rs/carina?rev=00dd85fabfea5608867e81d1169d9b8017461a19#00dd85fabfea5608867e81d1169d9b8017461a19"
 dependencies = [
  "carina-plugin-bindings-diagnostics",
  "wasi 0.14.7+wasi-0.2.4",
@@ -153,7 +153,7 @@ dependencies = [
 [[package]]
 name = "carina-plugin-bindings-provider"
 version = "0.15.0"
-source = "git+https://github.com/carina-rs/carina?rev=115ca4e49d6c73698a5f283d7e5138d73f158743#115ca4e49d6c73698a5f283d7e5138d73f158743"
+source = "git+https://github.com/carina-rs/carina?rev=00dd85fabfea5608867e81d1169d9b8017461a19#00dd85fabfea5608867e81d1169d9b8017461a19"
 dependencies = [
  "carina-plugin-bindings-diagnostics",
  "wit-bindgen 0.54.0",
@@ -162,7 +162,7 @@ dependencies = [
 [[package]]
 name = "carina-plugin-sdk"
 version = "0.15.0"
-source = "git+https://github.com/carina-rs/carina?rev=115ca4e49d6c73698a5f283d7e5138d73f158743#115ca4e49d6c73698a5f283d7e5138d73f158743"
+source = "git+https://github.com/carina-rs/carina?rev=00dd85fabfea5608867e81d1169d9b8017461a19#00dd85fabfea5608867e81d1169d9b8017461a19"
 dependencies = [
  "carina-core",
  "carina-plugin-bindings-diagnostics",
@@ -201,7 +201,7 @@ dependencies = [
 [[package]]
 name = "carina-provider-protocol"
 version = "0.3.0"
-source = "git+https://github.com/carina-rs/carina?rev=115ca4e49d6c73698a5f283d7e5138d73f158743#115ca4e49d6c73698a5f283d7e5138d73f158743"
+source = "git+https://github.com/carina-rs/carina?rev=00dd85fabfea5608867e81d1169d9b8017461a19#00dd85fabfea5608867e81d1169d9b8017461a19"
 dependencies = [
  "psl",
  "serde",
