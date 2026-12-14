@@ -27,6 +27,12 @@ line or in shell history. An already exported `GITHUB_TOKEN` is used without a p
 ./acceptance-tests/oidc_subject/run.sh
 ```
 
+To reset the test repository to GitHub's default subject:
+
+```bash
+RESET=1 ./acceptance-tests/oidc_subject/run.sh
+```
+
 The defaults are `carina` on `PATH` and
 `target/wasm32-wasip2/release/carina-provider-github.wasm`. To override them, prefix
 the run with `CARINA_BIN=/path/to/carina CARINA_GITHUB_WASM=/abs/path/to/carina-provider-github.wasm`.
@@ -57,12 +63,11 @@ Plan commands use `--detailed-exitcode`; apply and destroy use `--auto-approve`.
 | 3: reset | [step3.crn](oidc_subject/step3.crn): omit claim_keys | plan 2; apply 0; plan 0 | No (unmeasured) |
 | 4: customize | [step4.crn](oidc_subject/step4.crn): claim repo; prevent_destroy = false | apply 0; plan 0 | No (unmeasured) |
 | 5: destroy | Reuse step4.crn | destroy 0; plan 2 | No (unmeasured) |
+| reset (RESET=1) | [step4.crn](oidc_subject/step4.crn) | init 0; apply 0; destroy 0; plan 2 | No (unmeasured) |
 
 A passing run leaves the repository's default subject and removes its temporary state.
-After an apply attempt, the cleanup trap resets the subject using step 4 and destroy,
-unless a later destroy already succeeded. If cleanup also fails, the repository
-may retain customized claims; the next run's create overwrites them because create is an
-idempotent PUT. Failures retain the work directory and print its path.
+An interrupted or failed run may leave carina-test/oidc-subject with a customized subject; `RESET=1 ./acceptance-tests/oidc_subject/run.sh` puts it back to GitHub's default.
+Failures retain the work directory and print its path.
 
 ## Offline checks and follow-ups
 

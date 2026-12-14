@@ -1,6 +1,6 @@
 #!/bin/bash
 # Exercise the OIDC subject lifecycle on the fixed carina-test/oidc-subject repository.
-# Usage: ./run.sh (prompts for a token)  or  DRY_RUN=1 ./run.sh
+# Usage: ./run.sh (prompts for a token), DRY_RUN=1 ./run.sh, or RESET=1 ./run.sh
 # CARINA_BIN selects carina; CARINA_GITHUB_WASM selects an already-built provider.
 set -euo pipefail
 
@@ -11,6 +11,19 @@ case ${DRY_RUN:-} in
         exit 1
         ;;
 esac
+
+case ${RESET:-} in
+    ''|0|1) ;;
+    *)
+        printf '%s\n' 'ERROR: RESET must be 0 or 1' >&2
+        exit 1
+        ;;
+esac
+
+if [[ ${DRY_RUN:-0} == 1 && ${RESET:-0} == 1 ]]; then
+    printf '%s\n' 'ERROR: DRY_RUN=1 and RESET=1 cannot be used together' >&2
+    exit 1
+fi
 
 readonly REPOSITORY="carina-test/oidc-subject"
 SUITE_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -131,13 +144,12 @@ remove_work_dir() {
 
 finish() {
     set +e
-    trap '' INT TERM PIPE HUP
     local status=$1 cleanup_status=0 cleanup_token_status=0 cleanup='not needed'
     local mode=real result=PASS checkout carina_version file cleanup_log="$WORK_DIR/cleanup.log"
     trap - EXIT
     restore_token_tty
     if [[ $NEEDS_CLEANUP == 1 ]]; then
-        printf '%s\n' 'Cleaning up (Ctrl-C is ignored until cleanup ends)' >&2 || :
+        printf '%s\n' 'Cleaning up' >&2 || :
         if render_step step4.crn; then
             carina_run "$cleanup_log" destroy --auto-approve || cleanup_status=$?
             assert_no_token "$cleanup_log" || cleanup_token_status=$?
@@ -188,9 +200,15 @@ finish() {
     fi
     if [[ ${DRY_RUN:-0} == 1 ]]; then
         mode=dry-run
+    elif [[ ${RESET:-0} == 1 ]]; then
+        mode=reset
     fi
     checkout=$(git -C "$PROJECT_ROOT" rev-parse --short HEAD 2>/dev/null) || checkout=unknown
-    carina_version=$(env -u GITHUB_TOKEN "$CARINA_BIN" --version 2>/dev/null) || carina_version=unknown
+    carina_version=unknown
+    # Early credential or fixture failures must not invoke carina, even for its version.
+    if [[ ${RESULT_ROWS[0]+set} ]]; then
+        carina_version=$(env -u GITHUB_TOKEN "$CARINA_BIN" --version 2>/dev/null) || carina_version=unknown
+    fi
     carina_version=${carina_version%%$'\n'*}
     printf '%s\n' '===== carina-provider-github acceptance result (paste from here) =====' || :
     printf 'mode: %s\ncheckout: %s\ncarina: %s\n' "$mode" "$checkout" "${carina_version:-unknown}" || :
@@ -199,6 +217,9 @@ finish() {
     fi
     printf 'cleanup: %s\n' "$cleanup" || :
     printf 'result: %s (passed %s, failed %s)\n' "$result" "$PASSED" "$FAILED" || :
+    if [[ $result == FAIL && $mode != dry-run ]]; then
+        printf '%s\n' 'If this run did not finish cleanly, reset the test repository with: RESET=1 ./acceptance-tests/oidc_subject/run.sh' || :
+    fi
     printf '%s\n' '===== end of result =====' || :
     exit "$status"
 }
@@ -207,6 +228,7 @@ trap 'finish "$?"' EXIT
 trap 'interrupt 130' INT
 trap 'interrupt 143' TERM
 trap 'interrupt 129' HUP
+trap 'interrupt 141' PIPE
 
 if [[ ${DRY_RUN:-0} == 1 ]]; then
     # Discard an inherited credential before any helper could inspect it.
@@ -221,8 +243,17 @@ if [[ ${DRY_RUN:-0} == 1 ]]; then
     exit 0
 fi
 
-# This is the first credential read in a real run.
+# This is the first credential read in a real or reset run.
 require_token || exit 1
+
+if [[ ${RESET:-0} == 1 ]]; then
+    render_step step4.crn || exit 1
+    expect_exit 0 'reset init' init || exit 1
+    expect_exit 0 'reset customize' apply --auto-approve || exit 1
+    expect_exit 0 'reset destroy' destroy --auto-approve || exit 1
+    expect_exit 2 'reset plan' plan --detailed-exitcode || exit 1
+    exit 0
+fi
 
 step_1() {
     render_step step1.crn || return 1

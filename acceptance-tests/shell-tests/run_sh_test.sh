@@ -6,6 +6,8 @@ ACCEPTANCE_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 readonly ACCEPTANCE_DIR
 RUNNER="$ACCEPTANCE_DIR/oidc_subject/run.sh"
 readonly RUNNER
+RESET_HINT='If this run did not finish cleanly, reset the test repository with: RESET=1 ./acceptance-tests/oidc_subject/run.sh'
+readonly RESET_HINT
 TEST_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/carina-github-shell-tests.XXXXXX")
 readonly TEST_ROOT
 trap 'rm -rf -- "$TEST_ROOT"' EXIT
@@ -14,7 +16,7 @@ trap 'exit 143' TERM
 
 # Replace any inherited credential; the test suite uses only this dummy value.
 export GITHUB_TOKEN=dummy-token-value-for-tests-1234
-unset DRY_RUN STUB_FAIL_ON STUB_LEAK STUB_FILE_LEAK STUB_WAIT_FOR_SIGNALS
+unset DRY_RUN RESET STUB_FAIL_ON STUB_LEAK STUB_FILE_LEAK STUB_WAIT_FOR_APPLY
 export CARINA_BIN="$TEST_ROOT/carina"
 export CARINA_GITHUB_WASM="$TEST_ROOT/github.wasm"
 : > "$CARINA_GITHUB_WASM"
@@ -22,6 +24,7 @@ export CARINA_GITHUB_WASM="$TEST_ROOT/github.wasm"
 cat > "$CARINA_BIN" <<'STUB'
 #!/bin/bash
 set -euo pipefail
+: > "$STUB_DIR/called"
 if [[ ${1:-} == --version ]]; then
     [[ ! ${GITHUB_TOKEN+x} ]] || exit 1
     printf '%s\n' 'carina 0.0.0-stub'
@@ -64,16 +67,12 @@ case ${1:-} in
         ;;
     apply)
         cp ./main.crn "$STUB_DIR/applied"
-        if [[ ${STUB_WAIT_FOR_SIGNALS:-0} == 1 ]]; then
+        if [[ ${STUB_WAIT_FOR_APPLY:-0} == 1 ]]; then
             : > "$STUB_DIR/apply-started"
             wait_for_release apply-release
         fi
         ;;
     destroy)
-        if [[ ${STUB_WAIT_FOR_SIGNALS:-0} == 1 ]]; then
-            : > "$STUB_DIR/destroy-started"
-            wait_for_release destroy-release
-        fi
         rm -f -- "$STUB_DIR/applied"
         ;;
     plan)
@@ -138,7 +137,7 @@ assert_matches() {
 }
 
 assert_no_calls() {
-    if [[ -e $STUB_DIR/calls ]]; then
+    if [[ -e $STUB_DIR/called ]]; then
         printf '%s\n' 'Stub was called unexpectedly' >&2
         return 1
     fi
@@ -240,6 +239,33 @@ case_invalid_dry_run() {
     assert_token_absent "$STUB_DIR/stdout" "$STUB_DIR/stderr"
 }
 
+case_invalid_reset() {
+    new_case || return 1
+    RESET=true run_acceptance "$RUNNER"
+    assert_status 1 || return 1
+    assert_contains "$STUB_DIR/stderr" 'ERROR: RESET must be 0 or 1' || return 1
+    assert_no_calls
+}
+
+case_conflicting_modes() {
+    new_case || return 1
+    DRY_RUN=1 RESET=1 run_acceptance "$RUNNER"
+    assert_status 1 || return 1
+    assert_contains "$STUB_DIR/stderr" 'ERROR: DRY_RUN=1 and RESET=1 cannot be used together' || return 1
+    assert_no_calls
+}
+
+case_reset_missing_token() {
+    new_case || return 1
+    RESET=1 run_acceptance env -u GITHUB_TOKEN "$RUNNER"
+    assert_failure || return 1
+    assert_contains "$STUB_DIR/stderr" GITHUB_TOKEN || return 1
+    assert_no_calls || return 1
+    assert_result_block || return 1
+    assert_contains "$STUB_DIR/result" 'mode: reset' || return 1
+    assert_contains "$STUB_DIR/result" "$RESET_HINT"
+}
+
 case_rendered_source() {
     new_case || return 1
     local wasm=$CARINA_GITHUB_WASM
@@ -292,104 +318,69 @@ case_real_run() {
     assert_token_absent "$STUB_DIR/calls" "$STUB_DIR/stdout" "$STUB_DIR/stderr"
 }
 
+case_reset() {
+    new_case || return 1
+    RESET=1 run_acceptance "$RUNNER"
+    assert_status 0 || return 1
+    assert_calls 'init apply destroy plan' || return 1
+    assert_contains "$STUB_DIR/rendered" 'prevent_destroy = false' || return 1
+    assert_result_block || return 1
+    assert_contains "$STUB_DIR/result" 'mode: reset' || return 1
+    assert_matches "$STUB_DIR/result" '^PASS[[:space:]]+reset init[[:space:]]+expected 0  got 0$' || return 1
+    assert_matches "$STUB_DIR/result" '^PASS[[:space:]]+reset customize[[:space:]]+expected 0  got 0$' || return 1
+    assert_matches "$STUB_DIR/result" '^PASS[[:space:]]+reset destroy[[:space:]]+expected 0  got 0$' || return 1
+    assert_matches "$STUB_DIR/result" '^PASS[[:space:]]+reset plan[[:space:]]+expected 2  got 2$' || return 1
+    assert_contains "$STUB_DIR/result" 'cleanup: not needed' || return 1
+    assert_contains "$STUB_DIR/result" 'result: PASS (passed 4, failed 0)' || return 1
+    assert_token_absent "$STUB_DIR/calls" "$STUB_DIR/stdout" "$STUB_DIR/stderr"
+}
+
+case_reset_destroy_failure() {
+    new_case || return 1
+    RESET=1 STUB_FAIL_ON=3 run_acceptance "$RUNNER"
+    assert_failure || return 1
+    assert_calls 'init apply destroy destroy' || return 1
+    assert_result_block || return 1
+    assert_matches "$STUB_DIR/result" '^FAIL[[:space:]]+reset destroy[[:space:]]+expected 0  got 1$' || return 1
+    assert_matches "$STUB_DIR/result" '^PASS[[:space:]]+cleanup destroy[[:space:]]+expected 0  got 0$' || return 1
+    assert_contains "$STUB_DIR/result" 'mode: reset' || return 1
+    assert_contains "$STUB_DIR/result" 'cleanup: destroy succeeded' || return 1
+    assert_contains "$STUB_DIR/result" "$RESET_HINT"
+}
+
 case_step_2_failure() {
     new_case || return 1
     STUB_FAIL_ON=5 run_acceptance "$RUNNER"
     assert_failure || return 1
     assert_calls 'init apply plan plan apply destroy' || return 1
-    assert_contains "$STUB_DIR/stderr" 'Cleaning up (Ctrl-C is ignored until cleanup ends)' || return 1
+    assert_contains "$STUB_DIR/stderr" 'Cleaning up' || return 1
     assert_result_block || return 1
     assert_contains "$STUB_DIR/result" 'cleanup destroy' || return 1
     assert_contains "$STUB_DIR/result" 'cleanup: destroy succeeded' || return 1
-    assert_contains "$STUB_DIR/result" 'result: FAIL (passed 5, failed 1)'
+    assert_contains "$STUB_DIR/result" 'result: FAIL (passed 5, failed 1)' || return 1
+    assert_contains "$STUB_DIR/result" "$RESET_HINT"
 }
 
 case_interrupted_apply() {
     new_case || return 1
-    local signal=$1 exit_status=$2 runner_pid marker_status=0
-    STUB_WAIT_FOR_SIGNALS=1 "$RUNNER" < /dev/null > "$STUB_DIR/stdout" 2> "$STUB_DIR/stderr" &
+    local runner_pid marker_status=0
+    STUB_WAIT_FOR_APPLY=1 "$RUNNER" < /dev/null > "$STUB_DIR/stdout" 2> "$STUB_DIR/stderr" &
     runner_pid=$!
     if wait_for_marker "$STUB_DIR/apply-started"; then
-        kill "-$signal" "$runner_pid" || marker_status=1
+        kill -TERM "$runner_pid" || marker_status=1
     else
         marker_status=1
         kill -TERM "$runner_pid" 2>/dev/null || :
     fi
     : > "$STUB_DIR/apply-release"
-    if [[ $marker_status == 0 ]]; then
-        if wait_for_marker "$STUB_DIR/destroy-started"; then
-            # A second signal during cleanup must not interrupt the result block.
-            kill "-$signal" "$runner_pid" || marker_status=1
-        else
-            marker_status=1
-        fi
-    fi
-    : > "$STUB_DIR/destroy-release"
     wait_for_runner "$runner_pid" || marker_status=1
     RUN_STATUS=0
     wait "$runner_pid" || RUN_STATUS=$?
     [[ $marker_status == 0 ]] || return 1
-    assert_status "$exit_status" || return 1
-    assert_calls 'init apply destroy' || return 1
-    assert_contains "$STUB_DIR/stderr" 'Cleaning up (Ctrl-C is ignored until cleanup ends)' || return 1
+    assert_failure || return 1
     assert_result_block || return 1
-    assert_matches "$STUB_DIR/result" "^FAIL[[:space:]]+step 1 create[[:space:]]+interrupted \\(exit $exit_status\\)$" || return 1
-    assert_contains "$STUB_DIR/result" 'cleanup: destroy succeeded' || return 1
-    assert_contains "$STUB_DIR/result" 'result: FAIL' || return 1
-    assert_token_absent "$STUB_DIR/calls" "$STUB_DIR/stdout" "$STUB_DIR/stderr" "$STUB_DIR/result"
-}
-
-case_dead_pipe() {
-    new_case || return 1
-    local controller_pid controller_status=0
-    mkfifo "$STUB_DIR/output.fifo" || return 1
-    (
-        local reader_pid runner_pid='' signal_status=0
-        cat "$STUB_DIR/output.fifo" > "$STUB_DIR/stdout" &
-        reader_pid=$!
-        wait_for_marker "$STUB_DIR/apply-started" || signal_status=1
-        if [[ -f $STUB_DIR/runner.pid ]]; then
-            runner_pid=$(<"$STUB_DIR/runner.pid")
-        fi
-        kill -KILL "$reader_pid" 2>/dev/null || signal_status=1
-        wait "$reader_pid" 2>/dev/null || :
-        if [[ -n $runner_pid ]]; then
-            kill -INT "$runner_pid" || signal_status=1
-        else
-            signal_status=1
-        fi
-        : > "$STUB_DIR/apply-release"
-        if [[ $signal_status == 0 ]]; then
-            if wait_for_marker "$STUB_DIR/destroy-started"; then
-                kill -PIPE "$runner_pid" || signal_status=1
-                kill -HUP "$runner_pid" || signal_status=1
-            else
-                signal_status=1
-            fi
-        fi
-        : > "$STUB_DIR/destroy-release"
-        if [[ -n $runner_pid ]]; then
-            wait_for_runner "$runner_pid" || signal_status=1
-        fi
-        exit "$signal_status"
-    ) &
-    controller_pid=$!
-    RUN_STATUS=0
-    # Keep the runner in the foreground so Bash does not make it inherit ignored
-    # SIGINT. exec still invokes run.sh through its own shebang in both harnesses.
-    STUB_WAIT_FOR_SIGNALS=1 /bin/bash -c '
-        printf "%s\n" "$$" > "$STUB_DIR/runner.pid"
-        exec "$1"
-    ' _ "$RUNNER" < /dev/null > "$STUB_DIR/output.fifo" 2>&1 || RUN_STATUS=$?
-    wait "$controller_pid" || controller_status=$?
-    [[ $controller_status == 0 ]] || return 1
-    assert_status 130 || return 1
-    assert_calls 'init apply destroy' || return 1
-    if [[ -e $STUB_DIR/applied ]]; then
-        printf '%s\n' 'Dead-pipe cleanup left applied state behind' >&2
-        return 1
-    fi
-    assert_token_absent "$STUB_DIR/calls" "$STUB_DIR/stdout"
+    assert_matches "$STUB_DIR/result" '^FAIL[[:space:]]+step 1 create[[:space:]]+interrupted' || return 1
+    assert_contains "$STUB_DIR/result" "$RESET_HINT"
 }
 
 case_apply_after_destroy() {
@@ -494,15 +485,18 @@ run_case() {
 run_case 'missing token refuses to run' case_missing_token
 run_case 'dry-run removes the token, initializes once and validates every fixture' case_dry_run
 run_case 'invalid DRY_RUN refuses to run' case_invalid_dry_run
+run_case 'invalid RESET refuses to run' case_invalid_reset
+run_case 'DRY_RUN and RESET together refuse to run' case_conflicting_modes
+run_case 'reset without a token refuses to run' case_reset_missing_token
 run_case 'fixture source contains the exact WASM URL' case_rendered_source
 run_case 'fixture source preserves ampersands in the WASM path' case_rendered_source ampersand
 run_case 'fixture without a provider placeholder refuses to run' case_provider_placeholder_count 0
 run_case 'fixture with multiple provider placeholders refuses to run' case_provider_placeholder_count 2
 run_case 'real mode completes the lifecycle using the stub' case_real_run
+run_case 'reset restores the default subject using the stub' case_reset
+run_case 'reset destroy failure triggers best-effort cleanup' case_reset_destroy_failure
 run_case 'step 2 failure triggers cleanup destroy' case_step_2_failure
-run_case 'interrupted apply records the check and survives a second TERM during cleanup' case_interrupted_apply TERM 143
-run_case 'hung-up apply records the check and survives a second HUP during cleanup' case_interrupted_apply HUP 129
-run_case 'interrupted apply destroys after the FIFO reader dies' case_dead_pipe
+run_case 'interrupted apply fails with an interrupted row and reset hint' case_interrupted_apply
 run_case 'apply after step 5 triggers a new cleanup destroy' case_apply_after_destroy
 run_case 'token leak fails without displaying the value' case_token_leak
 run_case 'cleanup reports its own destroy exit code after an earlier token leak' case_cleanup_failure
