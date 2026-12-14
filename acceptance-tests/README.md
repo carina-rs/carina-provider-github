@@ -12,12 +12,12 @@ Only select repositories → carina-test/oidc-subject**, and **Repository permis
 Actions: Read and write**. Metadata: read-only is added automatically. Use a short
 expiry; revoke the token after the run if you like.
 
-From the repository root, build the provider and a CLI compatible with the Carina
-revision pinned in [Cargo.toml](../Cargo.toml), or point `CARINA_BIN` at an existing build:
+From the repository root, build the provider and install the CLI with `--rev` set
+to the carina revision pinned in [Cargo.toml](../Cargo.toml), or point `CARINA_BIN` at an existing build:
 
 ```bash
 cargo build -p carina-provider-github --target wasm32-wasip2 --release
-cargo install --locked --git https://github.com/carina-rs/carina --rev a593c92c39662e54b69ca2cb3f92deda49aa93f7 carina-cli
+cargo install --locked --git https://github.com/carina-rs/carina --rev "$(sed -n 's/^carina-plugin-sdk = .*rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)" carina-cli
 ```
 
 Run this one line. The token is prompted for with hidden input, never on the command

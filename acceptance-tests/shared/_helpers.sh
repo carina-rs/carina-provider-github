@@ -10,6 +10,17 @@ if [[ -z ${CARINA_BIN:-} ]]; then
     }
 fi
 
+if [[ $CARINA_BIN != */* ]]; then
+    CARINA_BIN=$(command -v "$CARINA_BIN") || CARINA_BIN=''
+fi
+if [[ -n $CARINA_BIN && $CARINA_BIN != /* ]]; then
+    CARINA_BIN="$PWD/$CARINA_BIN"
+fi
+if [[ ! -f $CARINA_BIN || ! -x $CARINA_BIN ]]; then
+    printf '%s\n' 'ERROR: CARINA_BIN is not an executable file' >&2
+    return 1
+fi
+
 GITHUB_WASM=${CARINA_GITHUB_WASM-"$PROJECT_ROOT/target/wasm32-wasip2/release/carina-provider-github.wasm"}
 if [[ $GITHUB_WASM != /* || ! -f $GITHUB_WASM || $GITHUB_WASM == *:* || $GITHUB_WASM == *,* ]]; then
     printf '%s\n' \

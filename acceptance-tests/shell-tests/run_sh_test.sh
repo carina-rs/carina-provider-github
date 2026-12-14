@@ -230,6 +230,14 @@ case_dry_run() {
     assert_contains "$STUB_DIR/result" 'result: PASS (passed 5, failed 0)'
 }
 
+case_relative_carina_bin() (
+    new_case || return 1
+    cd -- "$TEST_ROOT" || return 1
+    CARINA_BIN=./carina DRY_RUN=1 run_acceptance "$RUNNER"
+    assert_status 0 || return 1
+    assert_calls 'init validate validate validate validate'
+)
+
 case_invalid_dry_run() {
     new_case || return 1
     DRY_RUN=true run_acceptance "$RUNNER"
@@ -484,6 +492,7 @@ run_case() {
 
 run_case 'missing token refuses to run' case_missing_token
 run_case 'dry-run removes the token, initializes once and validates every fixture' case_dry_run
+run_case 'dry-run accepts a relative CARINA_BIN' case_relative_carina_bin
 run_case 'invalid DRY_RUN refuses to run' case_invalid_dry_run
 run_case 'invalid RESET refuses to run' case_invalid_reset
 run_case 'DRY_RUN and RESET together refuse to run' case_conflicting_modes
