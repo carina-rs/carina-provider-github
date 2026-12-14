@@ -42,8 +42,9 @@ Offline check without a token:
 DRY_RUN=1 ./acceptance-tests/oidc_subject/run.sh
 ```
 
-This runs init and validate with `GITHUB_TOKEN` removed. Validate loads the provider
-schema without a token (measured on Carina 0.19.0).
+This runs init once, then renders and validates every `step*.crn` fixture in order,
+with `GITHUB_TOKEN` removed. Validate loads the provider schema without a token
+(measured on Carina 0.19.0).
 
 ## Expected lifecycle
 
@@ -58,8 +59,8 @@ Plan commands use `--detailed-exitcode`; apply and destroy use `--auto-approve`.
 | 5: destroy | Reuse step4.crn | destroy 0; plan 2 | No (unmeasured) |
 
 A passing run leaves the repository's default subject and removes its temporary state.
-After a failure with an apply attempt, the cleanup trap resets the subject using step 4
-and destroy, unless step 5's destroy already succeeded. If cleanup also fails, the repository
+After an apply attempt, the cleanup trap resets the subject using step 4 and destroy,
+unless a later destroy already succeeded. If cleanup also fails, the repository
 may retain customized claims; the next run's create overwrites them because create is an
 idempotent PUT. Failures retain the work directory and print its path.
 

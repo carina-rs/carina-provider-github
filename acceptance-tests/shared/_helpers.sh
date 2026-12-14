@@ -21,14 +21,25 @@ fi
 export CARINA_TRUST_LOCAL_PROVIDER="${CARINA_TRUST_LOCAL_PROVIDER:+$CARINA_TRUST_LOCAL_PROVIDER:}$GITHUB_WASM=github"
 export CARINA_ACCEPT_EGRESS="${CARINA_ACCEPT_EGRESS:+$CARINA_ACCEPT_EGRESS,}file://$GITHUB_WASM"
 
+TOKEN_TTY_STATE=''
+
+restore_token_tty() {
+    if [[ -n $TOKEN_TTY_STATE ]]; then
+        stty "$TOKEN_TTY_STATE" </dev/tty 2>/dev/null || :
+        TOKEN_TTY_STATE=''
+    fi
+}
+
 require_token() {
     if [[ -n ${GITHUB_TOKEN:-} ]]; then
         return 0
     fi
     local error='ERROR: GITHUB_TOKEN is not set. Export a fine-grained token limited to carina-test/oidc-subject with Actions read and write (see acceptance-tests/README.md). Use DRY_RUN=1 to run without a token.'
     if [[ -t 0 ]]; then
+        TOKEN_TTY_STATE=$(stty -g </dev/tty 2>/dev/null) || TOKEN_TTY_STATE=''
         IFS= read -rs -p 'GitHub token for carina-test/oidc-subject (input hidden): ' GITHUB_TOKEN || :
-        printf '\n' >&2
+        restore_token_tty
+        printf '\n' >&2 || :
         if [[ -n ${GITHUB_TOKEN:-} ]]; then
             export GITHUB_TOKEN
             return 0
@@ -44,7 +55,7 @@ render_fixture() {
     local src=$1 dest=$2 contents
     contents=$(<"$src") || return 1
     if [[ $contents != *@PROVIDER_SOURCE@* || ${contents#*@PROVIDER_SOURCE@} == *@PROVIDER_SOURCE@* ]]; then
-        printf 'ERROR: %s must contain exactly one @PROVIDER_SOURCE@\n' "$src" >&2
+        printf 'ERROR: %s must contain exactly one @PROVIDER_SOURCE@\n' "$src" >&2 || :
         return 1
     fi
     printf '%s\n' "${contents%%@PROVIDER_SOURCE@*}file://$GITHUB_WASM${contents#*@PROVIDER_SOURCE@}" > "$dest"
@@ -56,7 +67,7 @@ assert_no_token() {
     for file in "$@"; do
         [[ -f $file ]] || continue
         if grep -qF -f <(printf '%s\n' "$GITHUB_TOKEN") "$file"; then
-            printf 'FAIL: token value found in %s\n' "$file" >&2
+            printf 'FAIL: token value found in %s\n' "$file" >&2 || :
             return 1
         fi
     done
@@ -72,10 +83,10 @@ run_logged() {
 show_log() {
     local log=$1
     if ! assert_no_token "$log"; then
-        printf '%s\n' 'Log withheld because it contains the token value.' >&2
+        printf '%s\n' 'Log withheld because it contains the token value.' >&2 || :
         return 1
     fi
     if [[ -f $log ]]; then
-        tail -n 40 "$log" | sed 's/^/  /' >&2
+        tail -n 40 "$log" | sed 's/^/  /' >&2 || :
     fi
 }

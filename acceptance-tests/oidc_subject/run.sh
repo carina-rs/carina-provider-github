@@ -51,24 +51,25 @@ readonly WORK_DIR_PREFIX
 PASSED=0
 FAILED=0
 RESULT_ROWS=()
-APPLY_ATTEMPTED=0
-DESTROY_SUCCEEDED=0
+NEEDS_CLEANUP=0
 CURRENT_LABEL=''
 
 carina_run() {
+    local log=$1
+    shift
     (
         cd "$WORK_DIR" || exit 1
         if [[ ${DRY_RUN:-0} == 1 ]]; then
-            run_logged "$LOG" env -u GITHUB_TOKEN "$CARINA_BIN" "$@"
+            run_logged "$log" env -u GITHUB_TOKEN "$CARINA_BIN" "$@"
         else
-            run_logged "$LOG" "$CARINA_BIN" "$@"
+            run_logged "$log" "$CARINA_BIN" "$@"
         fi
     )
 }
 
 render_step() {
     render_fixture "$SUITE_DIR/$1" "$WORK_DIR/main.crn" || return 1
-    printf 'Rendered fixture: %s -> %s\n' "$SUITE_DIR/$1" "$WORK_DIR/main.crn"
+    printf 'Rendered fixture: %s -> %s\n' "$SUITE_DIR/$1" "$WORK_DIR/main.crn" || :
 }
 
 record_result() {
@@ -86,10 +87,13 @@ expect_exit() {
     local expected=$1 label=$2 status=0
     shift 2
     if [[ ${1:-} == apply ]]; then
-        APPLY_ATTEMPTED=1
+        NEEDS_CLEANUP=1
     fi
     CURRENT_LABEL=$label
-    carina_run "$@" || status=$?
+    carina_run "$LOG" "$@" || status=$?
+    if [[ ${1:-} == destroy && $status == 0 ]]; then
+        NEEDS_CLEANUP=0
+    fi
     CURRENT_LABEL=''
     if ! assert_no_token "$LOG"; then
         record_result FAIL "$label" 'token value found in output'
@@ -119,27 +123,29 @@ interrupt() {
 
 remove_work_dir() {
     if [[ $WORK_DIR != "$WORK_DIR_PREFIX"* || $WORK_DIR == "$WORK_DIR_PREFIX" ]]; then
-        printf '%s\n' 'ERROR: refusing to remove an unexpected work directory' >&2
+        printf '%s\n' 'ERROR: refusing to remove an unexpected work directory' >&2 || :
         return 1
     fi
     rm -rf -- "$WORK_DIR"
 }
 
 finish() {
+    set +e
+    trap '' INT TERM PIPE HUP
     local status=$1 cleanup_status=0 cleanup_token_status=0 cleanup='not needed'
-    local mode=real result=PASS checkout carina_version file
+    local mode=real result=PASS checkout carina_version file cleanup_log="$WORK_DIR/cleanup.log"
     trap - EXIT
-    trap '' INT TERM
-    if [[ $APPLY_ATTEMPTED == 1 && $DESTROY_SUCCEEDED == 0 ]]; then
-        printf '%s\n' 'Cleaning up (Ctrl-C is ignored until cleanup ends)' >&2
+    restore_token_tty
+    if [[ $NEEDS_CLEANUP == 1 ]]; then
+        printf '%s\n' 'Cleaning up (Ctrl-C is ignored until cleanup ends)' >&2 || :
         if render_step step4.crn; then
-            carina_run destroy --auto-approve || cleanup_status=$?
-            assert_no_token "$LOG" || cleanup_token_status=$?
+            carina_run "$cleanup_log" destroy --auto-approve || cleanup_status=$?
+            assert_no_token "$cleanup_log" || cleanup_token_status=$?
         else
             cleanup_status=1
         fi
         if [[ $cleanup_token_status != 0 ]]; then
-            record_result FAIL 'cleanup destroy' 'token value found in output'
+            record_result FAIL 'cleanup destroy' "expected 0  got $cleanup_status; token value found in output"
             status=1
         elif [[ $cleanup_status == 0 ]]; then
             record_result PASS 'cleanup destroy' "expected 0  got $cleanup_status"
@@ -149,9 +155,10 @@ finish() {
         if [[ $cleanup_status != 0 ]]; then
             cleanup="destroy FAILED (work dir kept: $WORK_DIR)"
             status=1
-            show_log "$LOG" || :
-            printf 'Cleanup failed; work dir kept at %s\n' "$WORK_DIR" >&2
+            show_log "$cleanup_log" || :
+            printf 'Cleanup failed; work dir kept at %s\n' "$WORK_DIR" >&2 || :
         else
+            NEEDS_CLEANUP=0
             cleanup='destroy succeeded'
         fi
     fi
@@ -176,7 +183,7 @@ finish() {
         fi
     fi
     if [[ $status != 0 ]]; then
-        printf 'Work dir kept at %s\n' "$WORK_DIR" >&2
+        printf 'Work dir kept at %s\n' "$WORK_DIR" >&2 || :
         result=FAIL
     fi
     if [[ ${DRY_RUN:-0} == 1 ]]; then
@@ -185,27 +192,32 @@ finish() {
     checkout=$(git -C "$PROJECT_ROOT" rev-parse --short HEAD 2>/dev/null) || checkout=unknown
     carina_version=$(env -u GITHUB_TOKEN "$CARINA_BIN" --version 2>/dev/null) || carina_version=unknown
     carina_version=${carina_version%%$'\n'*}
-    printf '%s\n' '===== carina-provider-github acceptance result (paste from here) ====='
-    printf 'mode: %s\ncheckout: %s\ncarina: %s\n' "$mode" "$checkout" "${carina_version:-unknown}"
+    printf '%s\n' '===== carina-provider-github acceptance result (paste from here) =====' || :
+    printf 'mode: %s\ncheckout: %s\ncarina: %s\n' "$mode" "$checkout" "${carina_version:-unknown}" || :
     if [[ ${RESULT_ROWS[0]+set} ]]; then
-        printf '%s\n' "${RESULT_ROWS[@]}"
+        printf '%s\n' "${RESULT_ROWS[@]}" || :
     fi
-    printf 'cleanup: %s\n' "$cleanup"
-    printf 'result: %s (passed %s, failed %s)\n' "$result" "$PASSED" "$FAILED"
-    printf '%s\n' '===== end of result ====='
+    printf 'cleanup: %s\n' "$cleanup" || :
+    printf 'result: %s (passed %s, failed %s)\n' "$result" "$PASSED" "$FAILED" || :
+    printf '%s\n' '===== end of result =====' || :
     exit "$status"
 }
 
 trap 'finish "$?"' EXIT
 trap 'interrupt 130' INT
 trap 'interrupt 143' TERM
+trap 'interrupt 129' HUP
 
 if [[ ${DRY_RUN:-0} == 1 ]]; then
     # Discard an inherited credential before any helper could inspect it.
     unset GITHUB_TOKEN
     render_step step1.crn || exit 1
     expect_exit 0 'dry-run init' init || exit 1
-    expect_exit 0 'dry-run validate' validate || exit 1
+    for fixture in "$SUITE_DIR"/step*.crn; do
+        fixture=${fixture##*/}
+        render_step "$fixture" || exit 1
+        expect_exit 0 "dry-run validate ${fixture%.crn}" validate || exit 1
+    done
     exit 0
 fi
 
@@ -241,7 +253,6 @@ step_4() {
 
 step_5() {
     expect_exit 0 'step 5 destroy' destroy --auto-approve || return 1
-    DESTROY_SUCCEEDED=1
     expect_exit 2 'step 5 recreation planned' plan --detailed-exitcode
 }
 
