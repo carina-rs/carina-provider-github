@@ -1,0 +1,9 @@
+# Step 1: create a custom OIDC subject.
+provider github {
+  source = "@PROVIDER_SOURCE@"
+}
+
+github.actions.OidcSubject {
+  repository = "carina-test/oidc-subject"
+  claim_keys = [repo, context, job_workflow_ref]
+}

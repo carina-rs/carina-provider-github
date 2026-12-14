@@ -1,0 +1,9 @@
+# Step 2: update the custom claims.
+provider github {
+  source = "@PROVIDER_SOURCE@"
+}
+
+github.actions.OidcSubject {
+  repository = "carina-test/oidc-subject"
+  claim_keys = [repo, context]
+}

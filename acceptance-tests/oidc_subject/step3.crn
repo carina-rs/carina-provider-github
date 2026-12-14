@@ -1,0 +1,8 @@
+# Step 3: reset to GitHub's default subject.
+provider github {
+  source = "@PROVIDER_SOURCE@"
+}
+
+github.actions.OidcSubject {
+  repository = "carina-test/oidc-subject"
+}

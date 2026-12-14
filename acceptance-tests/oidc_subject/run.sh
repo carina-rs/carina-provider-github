@@ -1,0 +1,229 @@
+#!/bin/bash
+# Exercise the OIDC subject lifecycle on the fixed carina-test/oidc-subject repository.
+# Usage: ./run.sh (prompts for a token)  or  DRY_RUN=1 ./run.sh
+# CARINA_BIN selects carina; CARINA_GITHUB_WASM selects an already-built provider.
+set -euo pipefail
+
+readonly REPOSITORY="carina-test/oidc-subject"
+SUITE_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+readonly SUITE_DIR
+
+guard_repository() {
+    local fixture line found
+    for fixture in "$SUITE_DIR"/step*.crn; do
+        found=0
+        if [[ -f $fixture ]]; then
+            while IFS= read -r line || [[ -n $line ]]; do
+                if [[ $line =~ ^[[:space:]]*repository[[:space:]]*= ]]; then
+                    line=${line#"${line%%[![:space:]]*}"}
+                    if [[ $line != "repository = \"$REPOSITORY\"" ]]; then
+                        printf 'ERROR: %s names a repository other than %s; this suite only runs against that repository\n' "$fixture" "$REPOSITORY" >&2
+                        return 1
+                    fi
+                    found=1
+                fi
+            done < "$fixture"
+        fi
+        if [[ $found == 0 ]]; then
+            printf 'ERROR: %s names a repository other than %s; this suite only runs against that repository\n' "$fixture" "$REPOSITORY" >&2
+            return 1
+        fi
+    done
+}
+
+guard_repository || exit 1
+# shellcheck source=acceptance-tests/shared/_helpers.sh
+source "$SUITE_DIR/../shared/_helpers.sh" || exit 1
+
+WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/carina-github-acc.XXXXXX")
+readonly WORK_DIR
+LOG="$WORK_DIR/carina.log"
+readonly LOG
+WORK_DIR_PREFIX="${TMPDIR:-/tmp}/carina-github-acc."
+readonly WORK_DIR_PREFIX
+PASSED=0
+FAILED=0
+RESULT_ROWS=()
+APPLY_ATTEMPTED=0
+DESTROY_SUCCEEDED=0
+
+carina_run() {
+    (
+        cd "$WORK_DIR" || exit 1
+        if [[ ${DRY_RUN:-0} == 1 ]]; then
+            run_logged "$LOG" env -u GITHUB_TOKEN "$CARINA_BIN" "$@"
+        else
+            run_logged "$LOG" "$CARINA_BIN" "$@"
+        fi
+    )
+}
+
+render_step() {
+    render_fixture "$SUITE_DIR/$1" "$WORK_DIR/main.crn" || return 1
+    printf 'Rendered fixture: %s -> %s\n' "$SUITE_DIR/$1" "$WORK_DIR/main.crn"
+}
+
+record_result() {
+    local result=$1 label=$2 details=$3 row
+    printf -v row '%s  %-40s %s' "$result" "$label" "$details"
+    RESULT_ROWS+=("$row")
+    if [[ $result == PASS ]]; then
+        PASSED=$((PASSED + 1))
+    else
+        FAILED=$((FAILED + 1))
+    fi
+}
+
+expect_exit() {
+    local expected=$1 label=$2 status=0
+    shift 2
+    if [[ ${1:-} == apply ]]; then
+        APPLY_ATTEMPTED=1
+    fi
+    carina_run "$@" || status=$?
+    if ! assert_no_token "$LOG"; then
+        record_result FAIL "$label" 'token value found in output'
+        printf 'FAIL: %s (token check failed)\n' "$label" >&2
+        show_log "$LOG" || :
+        return 1
+    fi
+    if [[ $status == "$expected" ]]; then
+        record_result PASS "$label" "expected $expected  got $status"
+        printf 'PASS: %s\n' "$label"
+    else
+        record_result FAIL "$label" "expected $expected  got $status"
+        printf 'FAIL: %s (expected %s, got %s)\n' "$label" "$expected" "$status" >&2
+        show_log "$LOG" || :
+        return 1
+    fi
+}
+
+remove_work_dir() {
+    if [[ $WORK_DIR != "$WORK_DIR_PREFIX"* || $WORK_DIR == "$WORK_DIR_PREFIX" ]]; then
+        printf '%s\n' 'ERROR: refusing to remove an unexpected work directory' >&2
+        return 1
+    fi
+    rm -rf -- "$WORK_DIR"
+}
+
+finish() {
+    local status=$1 cleanup_status=0 cleanup_token_status=0 cleanup='not needed'
+    local mode=real result=PASS checkout carina_version
+    trap - EXIT INT TERM
+    if [[ $APPLY_ATTEMPTED == 1 && $DESTROY_SUCCEEDED == 0 ]]; then
+        printf 'Cleaning up: resetting %s to the default subject\n' "$REPOSITORY" >&2
+        if render_step step4.crn; then
+            carina_run destroy --auto-approve || cleanup_status=$?
+            assert_no_token "$LOG" || cleanup_token_status=$?
+        else
+            cleanup_status=1
+        fi
+        if [[ $cleanup_token_status != 0 ]]; then
+            record_result FAIL 'cleanup destroy' 'token value found in output'
+            status=1
+        elif [[ $cleanup_status == 0 ]]; then
+            record_result PASS 'cleanup destroy' "expected 0  got $cleanup_status"
+        else
+            record_result FAIL 'cleanup destroy' "expected 0  got $cleanup_status"
+        fi
+        if [[ $cleanup_status != 0 ]]; then
+            cleanup="destroy FAILED (work dir kept: $WORK_DIR)"
+            status=1
+            show_log "$LOG" || :
+            printf 'Cleanup failed; work dir kept at %s\n' "$WORK_DIR" >&2
+        else
+            cleanup='destroy succeeded'
+        fi
+    fi
+    if [[ $status != 0 && $FAILED == 0 ]]; then
+        FAILED=1
+    fi
+    if [[ $FAILED != 0 ]]; then
+        [[ $status != 0 ]] || status=1
+    fi
+    if [[ $status == 0 ]]; then
+        if ! remove_work_dir; then
+            FAILED=$((FAILED + 1))
+            status=1
+        fi
+    fi
+    if [[ $status != 0 ]]; then
+        printf 'Work dir kept at %s\n' "$WORK_DIR" >&2
+        result=FAIL
+    fi
+    if [[ ${DRY_RUN:-0} == 1 ]]; then
+        mode=dry-run
+    fi
+    checkout=$(git -C "$PROJECT_ROOT" rev-parse --short HEAD 2>/dev/null) || checkout=unknown
+    carina_version=$(env -u GITHUB_TOKEN "$CARINA_BIN" --version 2>/dev/null) || carina_version=unknown
+    carina_version=${carina_version%%$'\n'*}
+    printf '%s\n' '===== carina-provider-github acceptance result (paste from here) ====='
+    printf 'mode: %s\ncheckout: %s\ncarina: %s\n' "$mode" "$checkout" "${carina_version:-unknown}"
+    if [[ ${RESULT_ROWS[0]+set} ]]; then
+        printf '%s\n' "${RESULT_ROWS[@]}"
+    fi
+    printf 'cleanup: %s\n' "$cleanup"
+    printf 'result: %s (passed %s, failed %s)\n' "$result" "$PASSED" "$FAILED"
+    printf '%s\n' '===== end of result ====='
+    exit "$status"
+}
+
+trap 'finish "$?"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+if [[ ${DRY_RUN:-0} == 1 ]]; then
+    # Discard an inherited credential before any helper could inspect it.
+    unset GITHUB_TOKEN
+    render_step step1.crn || exit 1
+    expect_exit 0 'dry-run init' init || exit 1
+    expect_exit 0 'dry-run validate' validate || exit 1
+    exit 0
+fi
+
+# This is the first credential read in a real run.
+require_token || exit 1
+
+step_1() {
+    render_step step1.crn || return 1
+    expect_exit 0 'step 1 init' init || return 1
+    expect_exit 0 'step 1 create' apply --auto-approve || return 1
+    expect_exit 0 'step 1 no changes' plan --detailed-exitcode
+}
+
+step_2() {
+    render_step step2.crn || return 1
+    expect_exit 2 'step 2 update planned' plan --detailed-exitcode || return 1
+    expect_exit 0 'step 2 update' apply --auto-approve || return 1
+    expect_exit 0 'step 2 no changes' plan --detailed-exitcode
+}
+
+step_3() {
+    render_step step3.crn || return 1
+    expect_exit 2 'step 3 reset planned' plan --detailed-exitcode || return 1
+    expect_exit 0 'step 3 reset to default' apply --auto-approve || return 1
+    expect_exit 0 'step 3 no changes' plan --detailed-exitcode
+}
+
+step_4() {
+    render_step step4.crn || return 1
+    expect_exit 0 'step 4 customize with destruction allowed' apply --auto-approve || return 1
+    expect_exit 0 'step 4 no changes' plan --detailed-exitcode
+}
+
+step_5() {
+    expect_exit 0 'step 5 destroy' destroy --auto-approve || return 1
+    DESTROY_SUCCEEDED=1
+    expect_exit 2 'step 5 recreation planned' plan --detailed-exitcode
+}
+
+for step in step_1 step_2 step_3 step_4 step_5; do
+    "$step" || exit 1
+done
+
+while IFS= read -r -d '' file; do
+    if ! assert_no_token "$file"; then
+        record_result FAIL 'work directory token check' 'token value found in output'
+        exit 1
+    fi
+done < <(find "$WORK_DIR" -type f -print0)

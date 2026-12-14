@@ -142,9 +142,17 @@ jobs:
       - run: bash scripts/check-test-utils-dev-only.sh
       - run: bash scripts/test-check-test-utils-dev-only.sh
 
+  acceptance-shell-tests:
+    name: Acceptance shell tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: shellcheck acceptance-tests/shared/_helpers.sh acceptance-tests/oidc_subject/run.sh acceptance-tests/shell-tests/run_sh_test.sh
+      - run: bash acceptance-tests/shell-tests/run_sh_test.sh
+
   publish-dev:
     name: Publish to Carina Registry (dev)
-    needs: [check, test, clippy, fmt, docs-drift, docs-bundle, wasm-build, carina-pin, check-pinned-toolchain, provider-release-pin, sdk-bindings, test-utils-dev-only]
+    needs: [check, test, clippy, fmt, docs-drift, docs-bundle, wasm-build, carina-pin, check-pinned-toolchain, provider-release-pin, sdk-bindings, test-utils-dev-only, acceptance-shell-tests]
     if: github.repository == 'carina-rs/carina-provider-github' && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
