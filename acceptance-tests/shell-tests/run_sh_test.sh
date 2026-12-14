@@ -14,7 +14,7 @@ trap 'exit 143' TERM
 
 # Replace any inherited credential; the test suite uses only this dummy value.
 export GITHUB_TOKEN=dummy-token-value-for-tests-1234
-unset DRY_RUN STUB_FAIL_ON STUB_LEAK
+unset DRY_RUN STUB_FAIL_ON STUB_LEAK STUB_FILE_LEAK STUB_WAIT_FOR_SIGNALS
 export CARINA_BIN="$TEST_ROOT/carina"
 export CARINA_GITHUB_WASM="$TEST_ROOT/github.wasm"
 : > "$CARINA_GITHUB_WASM"
@@ -27,12 +27,29 @@ if [[ ${1:-} == --version ]]; then
     printf '%s\n' 'carina 0.0.0-stub'
     exit 0
 fi
+cp ./main.crn "$STUB_DIR/rendered"
 printf '%s\n' "$*" >> "$STUB_DIR/calls"
 if [[ ${GITHUB_TOKEN+x} ]]; then
     printf '%s\n' 'token=present' >> "$STUB_DIR/env"
 else
     printf '%s\n' 'token=absent' >> "$STUB_DIR/env"
 fi
+if [[ ${STUB_FILE_LEAK:-0} == 1 ]]; then
+    mkdir -p .carina/cache
+    printf '%s\n' "$GITHUB_TOKEN" > .carina/cache/provider-state
+    cp .carina/cache/provider-state ./provider-state
+fi
+
+wait_for_release() {
+    local attempt
+    for ((attempt = 0; attempt < 100; attempt++)); do
+        [[ -f $STUB_DIR/$1 ]] && return 0
+        sleep 0.05
+    done
+    printf '%s\n' 'Timed out waiting for test release marker' >&2
+    return 1
+}
+
 call_count=$(wc -l < "$STUB_DIR/calls")
 if [[ $call_count -eq ${STUB_FAIL_ON:-0} ]]; then
     printf '%s\n' 'stub failure' >&2
@@ -44,8 +61,16 @@ case ${1:-} in
         ;;
     apply)
         cp ./main.crn "$STUB_DIR/applied"
+        if [[ ${STUB_WAIT_FOR_SIGNALS:-0} == 1 ]]; then
+            : > "$STUB_DIR/apply-started"
+            wait_for_release apply-release
+        fi
         ;;
     destroy)
+        if [[ ${STUB_WAIT_FOR_SIGNALS:-0} == 1 ]]; then
+            : > "$STUB_DIR/destroy-started"
+            wait_for_release destroy-release
+        fi
         rm -f -- "$STUB_DIR/applied"
         ;;
     plan)
@@ -102,6 +127,13 @@ assert_contains() {
     fi
 }
 
+assert_matches() {
+    if ! grep -qE -- "$2" "$1"; then
+        printf 'Expected result row missing from %s\n' "$1" >&2
+        return 1
+    fi
+}
+
 assert_no_calls() {
     if [[ -e $STUB_DIR/calls ]]; then
         printf '%s\n' 'Stub was called unexpectedly' >&2
@@ -141,9 +173,30 @@ assert_result_block() {
     assert_contains "$STUB_DIR/result" '===== end of result ====='
 }
 
+wait_for_marker() {
+    local marker=$1 attempt
+    for ((attempt = 0; attempt < 100; attempt++)); do
+        [[ -f $marker ]] && return 0
+        sleep 0.05
+    done
+    printf 'Timed out waiting for %s\n' "${marker##*/}" >&2
+    return 1
+}
+
+wait_for_runner() {
+    local pid=$1 attempt
+    for ((attempt = 0; attempt < 100; attempt++)); do
+        kill -0 "$pid" 2>/dev/null || return 0
+        sleep 0.05
+    done
+    printf '%s\n' 'Timed out waiting for runner to exit' >&2
+    kill -KILL "$pid" 2>/dev/null || :
+    return 1
+}
+
 case_missing_token() {
     new_case || return 1
-    run_acceptance env -u GITHUB_TOKEN bash "$RUNNER"
+    run_acceptance env -u GITHUB_TOKEN "$RUNNER"
     assert_failure || return 1
     assert_contains "$STUB_DIR/stderr" GITHUB_TOKEN || return 1
     assert_contains "$STUB_DIR/stderr" 'or run it from a terminal to be prompted' || return 1
@@ -152,7 +205,7 @@ case_missing_token() {
 
 case_dry_run() {
     new_case || return 1
-    DRY_RUN=1 run_acceptance bash "$RUNNER"
+    DRY_RUN=1 run_acceptance "$RUNNER"
     assert_status 0 || return 1
     assert_calls 'init validate' || return 1
     if [[ $(<"$STUB_DIR/env") != $'token=absent\ntoken=absent' ]]; then
@@ -166,9 +219,49 @@ case_dry_run() {
     assert_contains "$STUB_DIR/result" 'result: PASS (passed 2, failed 0)'
 }
 
+case_invalid_dry_run() {
+    new_case || return 1
+    DRY_RUN=true run_acceptance "$RUNNER"
+    assert_status 1 || return 1
+    assert_contains "$STUB_DIR/stderr" 'ERROR: DRY_RUN must be 0 or 1' || return 1
+    assert_no_calls || return 1
+    assert_token_absent "$STUB_DIR/stdout" "$STUB_DIR/stderr"
+}
+
+case_rendered_source() {
+    new_case || return 1
+    local wasm=$CARINA_GITHUB_WASM
+    if [[ ${1:-} == ampersand ]]; then
+        wasm="$STUB_DIR/github&provider.wasm"
+        : > "$wasm" || return 1
+    fi
+    CARINA_GITHUB_WASM="$wasm" DRY_RUN=1 run_acceptance "$RUNNER"
+    assert_status 0 || return 1
+    if [[ $(grep -cxF -- "  source = \"file://$wasm\"" "$STUB_DIR/rendered") != 1 ]]; then
+        printf '%s\n' 'Rendered provider source does not match the WASM path exactly' >&2
+        return 1
+    fi
+}
+
+case_provider_placeholder_count() {
+    new_case || return 1
+    cp -R "$ACCEPTANCE_DIR" "$STUB_DIR/acceptance-tests" || return 1
+    local fixture="$STUB_DIR/acceptance-tests/oidc_subject/step1.crn"
+    if [[ $1 == 0 ]]; then
+        sed 's/@PROVIDER_SOURCE@/github/' "$fixture" > "$STUB_DIR/changed.crn" || return 1
+        mv "$STUB_DIR/changed.crn" "$fixture" || return 1
+    else
+        printf '\n# @PROVIDER_SOURCE@\n' >> "$fixture" || return 1
+    fi
+    DRY_RUN=1 run_acceptance "$STUB_DIR/acceptance-tests/oidc_subject/run.sh"
+    assert_failure || return 1
+    assert_contains "$STUB_DIR/stderr" 'must contain exactly one @PROVIDER_SOURCE@' || return 1
+    assert_no_calls
+}
+
 case_real_run() {
     new_case || return 1
-    run_acceptance bash "$RUNNER"
+    run_acceptance "$RUNNER"
     assert_status 0 || return 1
     assert_calls 'init apply plan plan apply plan plan apply plan apply plan destroy plan' || return 1
     if [[ -e $STUB_DIR/applied ]]; then
@@ -189,24 +282,71 @@ case_real_run() {
 
 case_step_2_failure() {
     new_case || return 1
-    STUB_FAIL_ON=5 run_acceptance bash "$RUNNER"
+    STUB_FAIL_ON=5 run_acceptance "$RUNNER"
     assert_failure || return 1
     assert_calls 'init apply plan plan apply destroy' || return 1
-    assert_contains "$STUB_DIR/stderr" 'Cleaning up:' || return 1
+    assert_contains "$STUB_DIR/stderr" 'Cleaning up (Ctrl-C is ignored until cleanup ends)' || return 1
     assert_result_block || return 1
     assert_contains "$STUB_DIR/result" 'cleanup destroy' || return 1
     assert_contains "$STUB_DIR/result" 'cleanup: destroy succeeded' || return 1
     assert_contains "$STUB_DIR/result" 'result: FAIL (passed 5, failed 1)'
 }
 
+case_interrupted_apply() {
+    new_case || return 1
+    local runner_pid marker_status=0
+    STUB_WAIT_FOR_SIGNALS=1 "$RUNNER" < /dev/null > "$STUB_DIR/stdout" 2> "$STUB_DIR/stderr" &
+    runner_pid=$!
+    if wait_for_marker "$STUB_DIR/apply-started"; then
+        kill -TERM "$runner_pid" || marker_status=1
+    else
+        marker_status=1
+        kill -TERM "$runner_pid" 2>/dev/null || :
+    fi
+    : > "$STUB_DIR/apply-release"
+    if [[ $marker_status == 0 ]]; then
+        if wait_for_marker "$STUB_DIR/destroy-started"; then
+            # A second signal during cleanup must not interrupt the result block.
+            kill -TERM "$runner_pid" || marker_status=1
+        else
+            marker_status=1
+        fi
+    fi
+    : > "$STUB_DIR/destroy-release"
+    wait_for_runner "$runner_pid" || marker_status=1
+    RUN_STATUS=0
+    wait "$runner_pid" || RUN_STATUS=$?
+    [[ $marker_status == 0 ]] || return 1
+    assert_status 143 || return 1
+    assert_calls 'init apply destroy' || return 1
+    assert_contains "$STUB_DIR/stderr" 'Cleaning up (Ctrl-C is ignored until cleanup ends)' || return 1
+    assert_result_block || return 1
+    assert_matches "$STUB_DIR/result" '^FAIL[[:space:]]+step 1 create[[:space:]]+interrupted \(exit 143\)$' || return 1
+    assert_contains "$STUB_DIR/result" 'cleanup: destroy succeeded' || return 1
+    assert_contains "$STUB_DIR/result" 'result: FAIL' || return 1
+    assert_token_absent "$STUB_DIR/calls" "$STUB_DIR/stdout" "$STUB_DIR/stderr" "$STUB_DIR/result"
+}
+
 case_token_leak() {
     new_case || return 1
-    STUB_LEAK=1 run_acceptance bash "$RUNNER"
+    STUB_LEAK=1 run_acceptance "$RUNNER"
     assert_failure || return 1
     assert_contains "$STUB_DIR/stderr" 'token value found' || return 1
     assert_contains "$STUB_DIR/stderr" 'Log withheld' || return 1
     assert_result_block || return 1
     assert_contains "$STUB_DIR/result" 'token value found in output' || return 1
+    assert_contains "$STUB_DIR/result" 'result: FAIL' || return 1
+    assert_matches "$STUB_DIR/result" '^FAIL[[:space:]]+token scan[[:space:]]+carina\.log token value found$' || return 1
+    assert_token_absent "$STUB_DIR/calls" "$STUB_DIR/stdout" "$STUB_DIR/stderr" "$STUB_DIR/result"
+}
+
+case_work_dir_token_leak() {
+    new_case || return 1
+    STUB_FILE_LEAK=1 STUB_FAIL_ON=$1 run_acceptance "$RUNNER"
+    assert_failure || return 1
+    assert_result_block || return 1
+    assert_matches "$STUB_DIR/result" '^FAIL[[:space:]]+token scan[[:space:]]+\.carina/cache/provider-state token value found$' || return 1
+    assert_matches "$STUB_DIR/result" '^FAIL[[:space:]]+token scan[[:space:]]+provider-state token value found$' || return 1
     assert_contains "$STUB_DIR/result" 'result: FAIL' || return 1
     assert_token_absent "$STUB_DIR/calls" "$STUB_DIR/stdout" "$STUB_DIR/stderr" "$STUB_DIR/result"
 }
@@ -217,7 +357,18 @@ case_repository_guard() {
     local fixture="$STUB_DIR/acceptance-tests/oidc_subject/step2.crn"
     sed 's|"carina-test/oidc-subject"|"carina-rs/carina"|' "$fixture" > "$STUB_DIR/changed.crn" || return 1
     mv "$STUB_DIR/changed.crn" "$fixture" || return 1
-    DRY_RUN=1 run_acceptance bash "$STUB_DIR/acceptance-tests/oidc_subject/run.sh"
+    DRY_RUN=1 run_acceptance "$STUB_DIR/acceptance-tests/oidc_subject/run.sh"
+    assert_failure || return 1
+    assert_contains "$STUB_DIR/stderr" 'carina-test/oidc-subject' || return 1
+    assert_no_calls
+}
+
+case_inline_repository_guard() {
+    new_case || return 1
+    cp -R "$ACCEPTANCE_DIR" "$STUB_DIR/acceptance-tests" || return 1
+    printf '\ngithub.actions.OidcSubject { repository = "carina-rs/carina" }\n' >> \
+        "$STUB_DIR/acceptance-tests/oidc_subject/step2.crn" || return 1
+    DRY_RUN=1 run_acceptance "$STUB_DIR/acceptance-tests/oidc_subject/run.sh"
     assert_failure || return 1
     assert_contains "$STUB_DIR/stderr" 'carina-test/oidc-subject' || return 1
     assert_no_calls
@@ -225,7 +376,7 @@ case_repository_guard() {
 
 case_missing_wasm() {
     new_case || return 1
-    CARINA_GITHUB_WASM="$STUB_DIR/missing.wasm" DRY_RUN=1 run_acceptance bash "$RUNNER"
+    CARINA_GITHUB_WASM="$STUB_DIR/missing.wasm" DRY_RUN=1 run_acceptance "$RUNNER"
     assert_failure || return 1
     assert_contains "$STUB_DIR/stderr" CARINA_GITHUB_WASM || return 1
     assert_no_calls
@@ -245,10 +396,19 @@ run_case() {
 
 run_case 'missing token refuses to run' case_missing_token
 run_case 'dry-run removes the token and only initializes and validates' case_dry_run
+run_case 'invalid DRY_RUN refuses to run' case_invalid_dry_run
+run_case 'fixture source contains the exact WASM URL' case_rendered_source
+run_case 'fixture source preserves ampersands in the WASM path' case_rendered_source ampersand
+run_case 'fixture without a provider placeholder refuses to run' case_provider_placeholder_count 0
+run_case 'fixture with multiple provider placeholders refuses to run' case_provider_placeholder_count 2
 run_case 'real mode completes the lifecycle using the stub' case_real_run
 run_case 'step 2 failure triggers cleanup destroy' case_step_2_failure
+run_case 'interrupted apply records the check and survives a second signal during cleanup' case_interrupted_apply
 run_case 'token leak fails without displaying the value' case_token_leak
+run_case 'successful lifecycle scans every work file for the token' case_work_dir_token_leak 0
+run_case 'failed lifecycle scans every work file for the token' case_work_dir_token_leak 1
 run_case 'repository guard rejects another repository' case_repository_guard
+run_case 'repository guard rejects an inline repository assignment' case_inline_repository_guard
 run_case 'missing WASM refuses to run' case_missing_wasm
 
 printf 'Passed: %s, Failed: %s\n' "$PASSED" "$FAILED"

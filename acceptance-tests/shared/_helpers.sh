@@ -43,7 +43,11 @@ require_token() {
 render_fixture() {
     local src=$1 dest=$2 contents
     contents=$(<"$src") || return 1
-    printf '%s\n' "${contents//@PROVIDER_SOURCE@/"file://$GITHUB_WASM"}" > "$dest"
+    if [[ $contents != *@PROVIDER_SOURCE@* || ${contents#*@PROVIDER_SOURCE@} == *@PROVIDER_SOURCE@* ]]; then
+        printf 'ERROR: %s must contain exactly one @PROVIDER_SOURCE@\n' "$src" >&2
+        return 1
+    fi
+    printf '%s\n' "${contents%%@PROVIDER_SOURCE@*}file://$GITHUB_WASM${contents#*@PROVIDER_SOURCE@}" > "$dest"
 }
 
 assert_no_token() {

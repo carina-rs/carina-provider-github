@@ -4,25 +4,32 @@
 # CARINA_BIN selects carina; CARINA_GITHUB_WASM selects an already-built provider.
 set -euo pipefail
 
+case ${DRY_RUN:-} in
+    ''|0|1) ;;
+    *)
+        printf '%s\n' 'ERROR: DRY_RUN must be 0 or 1' >&2
+        exit 1
+        ;;
+esac
+
 readonly REPOSITORY="carina-test/oidc-subject"
 SUITE_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 readonly SUITE_DIR
 
 guard_repository() {
-    local fixture line found
+    local fixture assignment value found
     for fixture in "$SUITE_DIR"/step*.crn; do
         found=0
         if [[ -f $fixture ]]; then
-            while IFS= read -r line || [[ -n $line ]]; do
-                if [[ $line =~ ^[[:space:]]*repository[[:space:]]*= ]]; then
-                    line=${line#"${line%%[![:space:]]*}"}
-                    if [[ $line != "repository = \"$REPOSITORY\"" ]]; then
-                        printf 'ERROR: %s names a repository other than %s; this suite only runs against that repository\n' "$fixture" "$REPOSITORY" >&2
-                        return 1
-                    fi
-                    found=1
+            while IFS= read -r assignment; do
+                value=${assignment#*=}
+                value=${value#"${value%%[![:space:]]*}"}
+                if [[ $value != "\"$REPOSITORY\"" ]]; then
+                    printf 'ERROR: %s names a repository other than %s; this suite only runs against that repository\n' "$fixture" "$REPOSITORY" >&2
+                    return 1
                 fi
-            done < "$fixture"
+                found=1
+            done < <(grep -o 'repository[[:space:]]*=[[:space:]]*[^[:space:]}]*' "$fixture")
         fi
         if [[ $found == 0 ]]; then
             printf 'ERROR: %s names a repository other than %s; this suite only runs against that repository\n' "$fixture" "$REPOSITORY" >&2
@@ -46,6 +53,7 @@ FAILED=0
 RESULT_ROWS=()
 APPLY_ATTEMPTED=0
 DESTROY_SUCCEEDED=0
+CURRENT_LABEL=''
 
 carina_run() {
     (
@@ -80,7 +88,9 @@ expect_exit() {
     if [[ ${1:-} == apply ]]; then
         APPLY_ATTEMPTED=1
     fi
+    CURRENT_LABEL=$label
     carina_run "$@" || status=$?
+    CURRENT_LABEL=''
     if ! assert_no_token "$LOG"; then
         record_result FAIL "$label" 'token value found in output'
         printf 'FAIL: %s (token check failed)\n' "$label" >&2
@@ -98,6 +108,15 @@ expect_exit() {
     fi
 }
 
+interrupt() {
+    local status=$1
+    if [[ -n $CURRENT_LABEL ]]; then
+        record_result FAIL "$CURRENT_LABEL" "interrupted (exit $status)"
+        CURRENT_LABEL=''
+    fi
+    exit "$status"
+}
+
 remove_work_dir() {
     if [[ $WORK_DIR != "$WORK_DIR_PREFIX"* || $WORK_DIR == "$WORK_DIR_PREFIX" ]]; then
         printf '%s\n' 'ERROR: refusing to remove an unexpected work directory' >&2
@@ -108,10 +127,11 @@ remove_work_dir() {
 
 finish() {
     local status=$1 cleanup_status=0 cleanup_token_status=0 cleanup='not needed'
-    local mode=real result=PASS checkout carina_version
-    trap - EXIT INT TERM
+    local mode=real result=PASS checkout carina_version file
+    trap - EXIT
+    trap '' INT TERM
     if [[ $APPLY_ATTEMPTED == 1 && $DESTROY_SUCCEEDED == 0 ]]; then
-        printf 'Cleaning up: resetting %s to the default subject\n' "$REPOSITORY" >&2
+        printf '%s\n' 'Cleaning up (Ctrl-C is ignored until cleanup ends)' >&2
         if render_step step4.crn; then
             carina_run destroy --auto-approve || cleanup_status=$?
             assert_no_token "$LOG" || cleanup_token_status=$?
@@ -134,6 +154,14 @@ finish() {
         else
             cleanup='destroy succeeded'
         fi
+    fi
+    if [[ -n ${GITHUB_TOKEN:-} ]]; then
+        while IFS= read -r -d '' file; do
+            if ! assert_no_token "$file"; then
+                record_result FAIL 'token scan' "${file#"$WORK_DIR/"} token value found"
+                status=1
+            fi
+        done < <(find "$WORK_DIR" -type f -print0)
     fi
     if [[ $status != 0 && $FAILED == 0 ]]; then
         FAILED=1
@@ -169,8 +197,8 @@ finish() {
 }
 
 trap 'finish "$?"' EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+trap 'interrupt 130' INT
+trap 'interrupt 143' TERM
 
 if [[ ${DRY_RUN:-0} == 1 ]]; then
     # Discard an inherited credential before any helper could inspect it.
@@ -220,10 +248,3 @@ step_5() {
 for step in step_1 step_2 step_3 step_4 step_5; do
     "$step" || exit 1
 done
-
-while IFS= read -r -d '' file; do
-    if ! assert_no_token "$file"; then
-        record_result FAIL 'work directory token check' 'token value found in output'
-        exit 1
-    fi
-done < <(find "$WORK_DIR" -type f -print0)
