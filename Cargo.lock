@@ -123,7 +123,7 @@ dependencies = [
 [[package]]
 name = "carina-docgen"
 version = "0.13.0"
-source = "git+https://github.com/carina-rs/carina-provider-aws?rev=abe7a86c382d52bd2abbdfb4ee0b66d5ad5e10ac#abe7a86c382d52bd2abbdfb4ee0b66d5ad5e10ac"
+source = "git+https://github.com/carina-rs/carina-provider-aws?rev=2d89463256f83e5a5bdde121bf60b70c610b88ce#2d89463256f83e5a5bdde121bf60b70c610b88ce"
 dependencies = [
  "anyhow",
  "carina-core",
