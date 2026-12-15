@@ -1,6 +1,6 @@
 # GitHub Provider
 
-The GitHub provider manages a narrow set of GitHub settings through the GitHub REST API. Declare resources with names such as `github.actions.OidcSubject`; the `provider github` block has no configuration attributes.
+The GitHub provider manages a narrow set of GitHub settings through the GitHub REST API. Declare resources with names such as `github.actions.OidcSubject`. The `provider github` block accepts one secret attribute, `token`.
 
 ```crn
 provider github {
@@ -14,10 +14,21 @@ github.actions.OidcSubject {
 
 ## Authentication
 
-The provider reads a token from the `GITHUB_TOKEN` environment variable. A fine-grained personal access token needs Actions write permission on each managed repository; a classic token needs the `repo` scope.
+The `token` attribute is a required string Secret. When it is omitted, the host reads the declared default variable `GITHUB_TOKEN` after `carina init` credential consent and supplies the value through protected provider configuration. The guest receives no credential environment. A fine-grained personal access token needs Actions write permission on each managed repository; a classic token needs the `repo` scope.
 
 ```console
-GITHUB_TOKEN=<token> carina plan .
+carina init
+carina plan .
+```
+
+Set `GITHUB_TOKEN` in your shell before planning. For scripts and CI, accept the credential default with `carina init --accept-credentials <source>`; egress consent uses the separate `--accept-egress <source>` flag (or the `CARINA_ACCEPT_CREDENTIALS` / `CARINA_ACCEPT_EGRESS` environment variables). Init records variable names without reading their values.
+
+To select another environment variable explicitly, add `token` to the provider block:
+
+```crn
+provider github {
+  token = env("OTHER_VAR")
+}
 ```
 
 ## Scope

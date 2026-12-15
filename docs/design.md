@@ -155,20 +155,25 @@ never send `use_immutable_subject`, so this provider leaves it as is.
 
 ## Authentication
 
-The provider reads `GITHUB_TOKEN` from its environment. The host passes
-only that variable to a GitHub-kind provider (carina-plugin-host
-`GITHUB_ENV_ALLOWLIST`); AWS credentials never reach it, and the provider
-must not import the AWS credentials interface. There is no `auth` block
-and no in-provider token minting. A missing token is a configuration
-error at initialization, before any request.
+The provider config schema declares exactly one attribute: `token`, a
+string with `Secret(Required)` secrecy. The component declares
+`credentials: { token: ["GITHUB_TOKEN"] }`. When `token` is omitted,
+the host reads that default variable after `carina init` credential consent
+and supplies the value through protected provider configuration. Users can
+instead write `token = env("NAME")`. The guest receives no credential
+environment. There is no in-provider token minting. A missing, empty, or
+invalid authorization-header value is a typed configuration error naming
+the `token` attribute without its value, before any request.
 
-After validation, initialization registers `GithubTokenMaterial` through
-`ProviderDiagnostics` and stores the acknowledged `RegisteredGithubToken`.
-Only its `authorize` method can attach the token to a request. Both the WASM
+After validation, initialization registers `SecretMaterial` through
+`ProviderDiagnostics::register_secret` and stores the acknowledged `RegisteredSecret`.
+Only its `authorize_bearer` method attaches the token to a request. Both the WASM
 transport and native fake API accept `RegisteredRequest`. Registration failure
 returns a typed provider error with its cause and clears the previous token.
 
-Protocol 25 discards guest stdout and stderr. Typed diagnostics use
+Protocol 29 (minimum 29), with WIT `carina:provider@0.4.0`, discards guest
+stdout and stderr. The pinned host uses provider lock format 6, saved-plan
+format 54, and state format 22. Typed diagnostics use
 `ProviderDiagnostics::emit`; returned errors and these events share the host
 redaction inventory, including earlier token generations. API error messages
 remain opaque until host binding, so the provider keeps no local token copy
@@ -181,21 +186,22 @@ the acceptance run, not assumed.
 
 ## Network
 
-`export_provider!(GithubProvider, http, egress: ["api.github.com"])`. An
+`export_provider!(GithubProvider, http, egress: ["api.github.com"], credentials: { token: ["GITHUB_TOKEN"] })`. An
 exact host matches only that host. The host enforces the declaration per
 request, consent is recorded by `carina init` in `carina-providers.lock`
 (interactively, or with `--accept-egress <source>` when stdin is not a
-terminal),
-and private, loopback and metadata addresses are denied for the GitHub
-kind. HTTP goes through `carina_plugin_sdk::wasi_http::send_request`.
+terminal). Credential-default consent is independent and uses
+`--accept-credentials <source>` in non-interactive runs. Init records
+variable names without reading their values. Private, loopback and
+metadata addresses are denied. HTTP goes through
+`carina_plugin_sdk::wasi_http::send_request`.
 
 ## Trust and naming
 
-The host classifies `github.com/carina-rs/carina-provider-github` and the
-registry name `carina-rs/github` as the GitHub kind, and requires the
-configured provider name to be exactly `github`. For local development,
+The provider reports the name `github` and uses the generic HTTP runtime.
+The host verifies official `carina-rs` provider sources. For local development,
 load a built WASM through `source = "file:///…/carina-provider-github.wasm"`
-with `--trust-local-provider <path>=github`.
+and run `carina init` to record egress and credential-default consent.
 
 ## Crate shape
 
@@ -228,7 +234,12 @@ with `--trust-local-provider <path>=github`.
   requests never carry `use_immutable_subject`.
 - Schema tests: validation rejects a malformed `repository`, an empty
   `claim_keys` and a duplicate key; bare and qualified enum spellings are
-  accepted.
+  accepted. Config tests require exactly one string `token` attribute with
+  `Secret(Required)` secrecy.
+- Initialization tests pass secret configuration directly, check missing,
+  empty, non-string and invalid-header values, and verify that registration
+  failure clears the previous token before any request. Returned errors
+  and typed events mask current and earlier token canaries as `(secret)`.
 - Acceptance runs the built component with a real `carina` against
   `carina-test/oidc-subject`, a private repository in the `carina-test`
   org, and only there. carina-rs repositories are never used as test

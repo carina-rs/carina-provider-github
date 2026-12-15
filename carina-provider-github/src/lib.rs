@@ -6,10 +6,12 @@ pub mod api;
 mod schema;
 
 use api::{GithubApi, HttpGithubApi, TransportError};
+use carina_plugin_sdk::core::provider_text::ProviderDiagnostic;
 use carina_plugin_sdk::core::schema::{
-    AssignabilityEdge, ReferenceForms, ValidatedConfigSchema, ValidatedResourceSchema,
+    AssignabilityEdge, AttributeType, ReferenceForms, SecretRequirement, ValidatedConfigSchema,
+    ValidatedResourceSchema,
 };
-use carina_plugin_sdk::protected_material::{GithubTokenMaterial, RegisteredGithubToken};
+use carina_plugin_sdk::protected_material::{RegisteredSecret, SecretMaterial};
 use carina_plugin_sdk::types::*;
 use carina_plugin_sdk::{
     CarinaProvider, CreateAttempt, CreateStep, CreateVerdict, DeleteOutcome, DesiredResource,
@@ -36,7 +38,7 @@ pub fn assignability_edges() -> Vec<AssignabilityEdge> {
 #[derive(Default)]
 pub struct GithubProvider<A = HttpGithubApi> {
     api: A,
-    token: Option<RegisteredGithubToken>,
+    token: Option<RegisteredSecret>,
     #[cfg(not(target_arch = "wasm32"))]
     diagnostics: Option<ProviderDiagnostics>,
     // RegisteredRequest intentionally exposes no plaintext request. Observe only
@@ -172,7 +174,12 @@ impl<A: GithubApi> GithubProvider<A> {
         state_presence: StatePresence,
     ) -> Result<Response<Vec<u8>>, ApiFailure> {
         validate_repository(repository)?;
-        let token = self.token.as_ref().ok_or_else(|| ProviderError::invalid_input("GitHub provider configuration: initialize with a non-empty GITHUB_TOKEN before making requests").for_provider("github"))?;
+        let token = self.token.as_ref().ok_or_else(|| {
+            ProviderError::invalid_input(
+                "GitHub provider configuration: initialize with a non-empty token attribute before making requests",
+            )
+            .for_provider("github")
+        })?;
         let operation = format!("actions.OidcSubject.{method}");
         let mut request = Request::builder()
             .method(method.clone())
@@ -204,7 +211,7 @@ impl<A: GithubApi> GithubProvider<A> {
         })?;
         #[cfg(test)]
         self.unsigned_requests.borrow_mut().push(request.clone());
-        let request = token.authorize(request).map_err(|failure| {
+        let request = token.authorize_bearer(request).map_err(|failure| {
             ProviderError::internal_caused_by("failed to authorize GitHub HTTP request", failure)
                 .for_provider("github")
                 .with_operation(operation.clone())
@@ -345,7 +352,16 @@ impl<A: GithubApi> CarinaProvider for GithubProvider<A> {
     }
 
     fn provider_config_attribute_types(&self) -> ValidatedConfigSchema {
-        ValidatedConfigSchema::default()
+        carina_plugin_sdk::expect_diagnostic(
+            ValidatedConfigSchema::builder()
+                .secret_attribute(
+                    "token",
+                    AttributeType::string(),
+                    SecretRequirement::Required,
+                )
+                .build()
+                .map_err(ProviderDiagnostic::new),
+        )
     }
 
     fn validate_config(&self, _attrs: &BTreeMap<String, Value>) -> Result<(), ProviderError> {
@@ -354,29 +370,21 @@ impl<A: GithubApi> CarinaProvider for GithubProvider<A> {
 
     fn initialize(
         &mut self,
-        _attrs: &BTreeMap<String, Value>,
+        attrs: &BTreeMap<String, Value>,
     ) -> Result<ReferenceScope, ProviderError> {
         self.token = None;
-        let token = std::env::var("GITHUB_TOKEN").map_err(|failure| {
-            ProviderError::invalid_input(match failure {
-                std::env::VarError::NotPresent => {
-                    "GitHub provider configuration: GITHUB_TOKEN must be set and non-empty"
-                }
-                std::env::VarError::NotUnicode(_) => {
-                    "GitHub provider configuration: GITHUB_TOKEN is not valid Unicode"
-                }
-            })
-            .for_provider("github")
-        })?;
-        if token.is_empty() {
-            return Err(ProviderError::invalid_input(
-                "GitHub provider configuration: GITHUB_TOKEN must be set and non-empty",
-            )
-            .for_provider("github"));
-        }
+        let token = match attrs.get("token") {
+            Some(Value::String(token)) if !token.is_empty() => token.clone(),
+            _ => {
+                return Err(ProviderError::invalid_input(
+                    "GitHub provider configuration: token must be set to a non-empty string",
+                )
+                .for_provider("github"));
+            }
+        };
         http::HeaderValue::from_str(&format!("Bearer {token}")).map_err(|failure| {
             ProviderError::invalid_input_caused_by(
-                "GitHub provider configuration: GITHUB_TOKEN is not a valid authorization header",
+                "GitHub provider configuration: token is not a valid authorization header",
                 failure,
             )
             .for_provider("github")
@@ -390,10 +398,10 @@ impl<A: GithubApi> CarinaProvider for GithubProvider<A> {
         })?;
         self.token = Some(
             diagnostics
-                .register_github_token(GithubTokenMaterial::new(token))
+                .register_secret(SecretMaterial::new(token))
                 .map_err(|failure| {
                     ProviderError::internal_caused_by(
-                        "GitHub provider configuration: failed to register GITHUB_TOKEN",
+                        "GitHub provider configuration: failed to register token",
                         failure,
                     )
                     .for_provider("github")
