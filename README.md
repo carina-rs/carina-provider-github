@@ -86,14 +86,17 @@ carina apply
 `carina init` records separate consent for the component's egress to
 `api.github.com` and its `token` default, `GITHUB_TOKEN`. Without a
 terminal (in scripts or CI), pass the source as `carina init` prints it:
-`carina init --accept-egress <source> --accept-credentials <source>`.
+`carina init --accept-egress <source> --accept-credentials <source>`
+(or `CARINA_ACCEPT_EGRESS` / `CARINA_ACCEPT_CREDENTIALS`).
 Init records variable names, without reading credential values.
 
-An explicit secret configuration can select another variable:
+To read the token from another variable, add `token` to the provider
+block above:
 
 ```crn
 provider github {
-  token = env("OTHER_VAR")
+  source = "file:///absolute/path/to/target/wasm32-wasip2/release/carina-provider-github.wasm"
+  token  = env("OTHER_VAR")
 }
 ```
 

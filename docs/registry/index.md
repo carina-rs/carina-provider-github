@@ -21,9 +21,9 @@ carina init
 carina plan .
 ```
 
-Set `GITHUB_TOKEN` in your shell before planning. For scripts and CI, accept the credential default with `carina init --accept-credentials <source>`; egress consent uses the separate `--accept-egress <source>` flag. Init records variable names without reading their values.
+Set `GITHUB_TOKEN` in your shell before planning. For scripts and CI, accept the credential default with `carina init --accept-credentials <source>`; egress consent uses the separate `--accept-egress <source>` flag (or the `CARINA_ACCEPT_CREDENTIALS` / `CARINA_ACCEPT_EGRESS` environment variables). Init records variable names without reading their values.
 
-To select another environment variable explicitly:
+To select another environment variable explicitly, add `token` to the provider block:
 
 ```crn
 provider github {
