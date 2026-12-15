@@ -36,8 +36,9 @@ RESET=1 ./acceptance-tests/oidc_subject/run.sh
 The defaults are `carina` on `PATH` and
 `target/wasm32-wasip2/release/carina-provider-github.wasm`. To override them, prefix
 the run with `CARINA_BIN=/path/to/carina CARINA_GITHUB_WASM=/abs/path/to/carina-provider-github.wasm`.
-The WASM path must exist and contain neither `:` nor `,`. The runner appends local
-provider trust and egress consent to existing settings.
+The WASM path must exist and contain neither `:` nor `,`. The runner appends to
+`CARINA_ACCEPT_EGRESS` and `CARINA_ACCEPT_CREDENTIALS` so init consents to the egress
+host and the `token` default (`GITHUB_TOKEN`), recording only the variable name.
 
 Paste back only the block between `===== carina-provider-github acceptance result`
 and `===== end of result =====`, including both marker lines.
@@ -50,7 +51,7 @@ DRY_RUN=1 ./acceptance-tests/oidc_subject/run.sh
 
 This runs init once, then renders and validates every `step*.crn` fixture in order,
 with `GITHUB_TOKEN` removed. Validate loads the provider schema without a token
-(measured on Carina 0.19.0).
+(measured on Carina at ea90f549b).
 
 ## Expected lifecycle
 

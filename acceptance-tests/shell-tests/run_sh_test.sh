@@ -60,7 +60,14 @@ if [[ $call_count -eq ${STUB_FAIL_ON:-0} ]]; then
 fi
 case ${1:-} in
     init|validate)
-        if [[ $1 == validate ]]; then
+        if [[ $1 == init ]]; then
+            printf '%s\n' "${CARINA_ACCEPT_CREDENTIALS-}" > "$STUB_DIR/init-credentials"
+            if [[ ${CARINA_TRUST_LOCAL_PROVIDER+x} ]]; then
+                printf 'set=%s\n' "$CARINA_TRUST_LOCAL_PROVIDER" > "$STUB_DIR/init-trust"
+            else
+                printf '%s\n' 'unset' > "$STUB_DIR/init-trust"
+            fi
+        else
             head -n 1 ./main.crn >> "$STUB_DIR/validated"
         fi
         exit 0
@@ -208,9 +215,17 @@ case_missing_token() {
 case_dry_run() {
     new_case || return 1
     local fixture
-    DRY_RUN=1 run_acceptance "$RUNNER"
+    DRY_RUN=1 run_acceptance env -u CARINA_ACCEPT_CREDENTIALS -u CARINA_TRUST_LOCAL_PROVIDER "$RUNNER"
     assert_status 0 || return 1
     assert_calls 'init validate validate validate validate' || return 1
+    if [[ $(<"$STUB_DIR/init-credentials") != "file://$CARINA_GITHUB_WASM" ]]; then
+        printf '%s\n' 'Init did not receive credential-default consent for the provider source' >&2
+        return 1
+    fi
+    if [[ $(<"$STUB_DIR/init-trust") != unset ]]; then
+        printf '%s\n' 'Init received an unexpected local provider trust setting' >&2
+        return 1
+    fi
     if [[ $(<"$STUB_DIR/env") != $'token=absent\ntoken=absent\ntoken=absent\ntoken=absent\ntoken=absent' ]]; then
         printf '%s\n' 'Dry-run passed a token to the stub' >&2
         return 1
@@ -228,6 +243,21 @@ case_dry_run() {
     assert_result_block || return 1
     assert_contains "$STUB_DIR/result" 'mode: dry-run' || return 1
     assert_contains "$STUB_DIR/result" 'result: PASS (passed 5, failed 0)'
+}
+
+case_existing_consent() {
+    new_case || return 1
+    local credentials="file://$STUB_DIR/existing.wasm" trust="$STUB_DIR/aws.wasm=aws"
+    CARINA_ACCEPT_CREDENTIALS="$credentials" CARINA_TRUST_LOCAL_PROVIDER="$trust" DRY_RUN=1 run_acceptance "$RUNNER"
+    assert_status 0 || return 1
+    if [[ $(<"$STUB_DIR/init-credentials") != "$credentials,file://$CARINA_GITHUB_WASM" ]]; then
+        printf '%s\n' 'Init did not receive the existing credential consent followed by the provider source' >&2
+        return 1
+    fi
+    if [[ $(<"$STUB_DIR/init-trust") != "set=$trust" ]]; then
+        printf '%s\n' 'The runner changed the existing local provider trust setting' >&2
+        return 1
+    fi
 }
 
 case_relative_carina_bin() (
@@ -492,6 +522,7 @@ run_case() {
 
 run_case 'missing token refuses to run' case_missing_token
 run_case 'dry-run removes the token, initializes once and validates every fixture' case_dry_run
+run_case 'credential consent appends and existing local provider trust is preserved' case_existing_consent
 run_case 'dry-run accepts a relative CARINA_BIN' case_relative_carina_bin
 run_case 'invalid DRY_RUN refuses to run' case_invalid_dry_run
 run_case 'invalid RESET refuses to run' case_invalid_reset

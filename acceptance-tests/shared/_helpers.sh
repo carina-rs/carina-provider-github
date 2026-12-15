@@ -29,8 +29,10 @@ if [[ $GITHUB_WASM != /* || ! -f $GITHUB_WASM || $GITHUB_WASM == *:* || $GITHUB_
     return 1
 fi
 
-export CARINA_TRUST_LOCAL_PROVIDER="${CARINA_TRUST_LOCAL_PROVIDER:+$CARINA_TRUST_LOCAL_PROVIDER:}$GITHUB_WASM=github"
+# carina init reads these comma-separated source lists for egress and credential
+# consent, recording only the variable names of declared credential defaults.
 export CARINA_ACCEPT_EGRESS="${CARINA_ACCEPT_EGRESS:+$CARINA_ACCEPT_EGRESS,}file://$GITHUB_WASM"
+export CARINA_ACCEPT_CREDENTIALS="${CARINA_ACCEPT_CREDENTIALS:+$CARINA_ACCEPT_CREDENTIALS,}file://$GITHUB_WASM"
 
 TOKEN_TTY_STATE=''
 
