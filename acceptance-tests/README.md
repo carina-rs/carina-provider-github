@@ -2,7 +2,7 @@
 
 The [OIDC subject runner](oidc_subject/run.sh) targets only `carina-test/oidc-subject`.
 It refuses fixtures naming another repository; there is no repository override.
-GitHub behavior remains unmeasured. The offline shell tests verify the runner with a stub.
+Steps 1-5 passed against GitHub on 2026-12-15 (checkout f801df9, carina 0.19.0 ea90f54); `RESET=1` remains unmeasured. The offline shell tests verify the runner with a stub.
 
 ## Running against GitHub (maintainer, in your own terminal)
 
@@ -59,12 +59,14 @@ Plan commands use `--detailed-exitcode`; apply and destroy use `--auto-approve`.
 
 | Step | Fixture change | Expected exit codes | Measured against GitHub |
 | --- | --- | --- | --- |
-| 1: create | [step1.crn](oidc_subject/step1.crn): claims repo, context, job_workflow_ref | init 0; apply 0; plan 0 | No (unmeasured) |
-| 2: update | [step2.crn](oidc_subject/step2.crn): claims repo, context | plan 2; apply 0; plan 0 | No (unmeasured) |
-| 3: reset | [step3.crn](oidc_subject/step3.crn): omit claim_keys | plan 2; apply 0; plan 0 | No (unmeasured) |
-| 4: customize | [step4.crn](oidc_subject/step4.crn): claim repo; prevent_destroy = false | apply 0; plan 0 | No (unmeasured) |
-| 5: destroy | Reuse step4.crn | destroy 0; plan 2 | No (unmeasured) |
+| 1: create | [step1.crn](oidc_subject/step1.crn): claims repo, context, job_workflow_ref | init 0; apply 0; plan 0 | Yes: PASS, 2026-12-15 (f801df9, carina ea90f54) |
+| 2: update | [step2.crn](oidc_subject/step2.crn): claims repo, context | plan 2; apply 0; plan 0 | Yes: PASS, 2026-12-15 (f801df9, carina ea90f54) |
+| 3: reset | [step3.crn](oidc_subject/step3.crn): omit claim_keys | plan 2; apply 0; plan 0 | Yes: PASS, 2026-12-15 (f801df9, carina ea90f54) |
+| 4: customize | [step4.crn](oidc_subject/step4.crn): claim repo; prevent_destroy = false | apply 0; plan 0 | Yes: PASS, 2026-12-15 (f801df9, carina ea90f54) |
+| 5: destroy | Reuse step4.crn | destroy 0; plan 2 | Yes: PASS, 2026-12-15 (f801df9, carina ea90f54) |
 | reset (RESET=1) | [step4.crn](oidc_subject/step4.crn) | init 0; apply 0; destroy 0; plan 2 | No (unmeasured) |
+
+The measured run was a normal run (13 checks, cleanup not needed). `RESET=1` has not been run against GitHub yet.
 
 A passing run leaves the repository's default subject and removes its temporary state.
 An interrupted or failed run may leave carina-test/oidc-subject with a customized subject; `RESET=1 ./acceptance-tests/oidc_subject/run.sh` puts it back to GitHub's default.
