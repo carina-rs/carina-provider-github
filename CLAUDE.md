@@ -73,17 +73,26 @@ carina-core = { path = "../carina/carina-core" }
 
 ## Provider diagnostics
 
-Protocol 25 requires a host supporting `carina:provider@0.2.0`. Guest stdout
+Protocol 29 (minimum 29) requires a host supporting `carina:provider@0.4.0`.
+The pinned host uses provider lock format 6, saved-plan format 54, and state
+format 22. Guest stdout
 and stderr are discarded throughout the component lifetime. Emit additional
 diagnostics through `ProviderDiagnostics::emit` with a typed `ProviderEvent`;
 use `expect_diagnostic` / `panic_diagnostic` for typed panic payloads. The
 native docgen CLI can still print its usage.
 
-Initialization validates `GITHUB_TOKEN`, registers `GithubTokenMaterial`
-with the runtime's `ProviderDiagnostics`, and retains only
-`RegisteredGithubToken`. A registration failure returns a typed provider
+The config schema declares only `token`, a required string Secret attribute.
+The component declares `GITHUB_TOKEN` as its default variable; after
+`carina init` credential consent, the host reads that variable when `token`
+is omitted. Users can select another variable with `token = env("NAME")`.
+The guest receives no credential environment and must not read credentials
+from `std::env`.
+
+Initialization validates the `token` attribute, registers `SecretMaterial`
+with the runtime's `ProviderDiagnostics::register_secret`, and retains only
+`RegisteredSecret`. A registration failure returns a typed provider
 error with its cause and leaves no usable token. Requests acquire their
-authorization only through `RegisteredGithubToken::authorize`, and
+authorization only through `RegisteredSecret::authorize_bearer`, and
 `GithubApi::send` accepts only `RegisteredRequest`, including native fakes.
 
 Returned provider errors remain opaque until the host binds them with the
