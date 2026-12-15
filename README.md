@@ -32,15 +32,19 @@ use GitHub's default subject. Deleting the resource also resets the
 subject to that default. Destruction protection is enabled by default;
 opting out requires `directives { prevent_destroy = false }`.
 
-Authentication uses `GITHUB_TOKEN`, with Actions write permission on the
+Authentication uses the secret `token` provider attribute, with Actions write permission on the
 repository for a fine-grained PAT, or the `repo` scope for a classic PAT.
-The provider block has no configuration attributes.
+When `token` is omitted, the host reads `GITHUB_TOKEN` after `carina init`
+credential consent and supplies it through protected configuration. To use
+another variable, set `token = env("OTHER_VAR")` in the provider block.
+The guest receives no credential environment.
 
 Initialization registers the token with Carina's diagnostics session before
 authorizing any HTTP request. Registration failures stop initialization;
 the host masks registered tokens in returned errors and typed diagnostics.
 Guest stdout and stderr are discarded. This component requires Carina
-protocol 25 (`carina:provider@0.2.0`).
+protocol 29 (minimum 29) and `carina:provider@0.4.0`. The pinned host uses
+provider lock format 6, saved-plan format 54, and state format 22.
 
 ## Local development
 
@@ -70,18 +74,28 @@ github.actions.OidcSubject {
 }
 ```
 
-Set `GITHUB_TOKEN` in your environment, then install and run with the
-local component trusted as a GitHub provider:
+Set `GITHUB_TOKEN` in your environment, then install the local component
+and consent to its credential defaults:
 
 ```sh
 carina init
-carina plan --trust-local-provider /absolute/path/to/target/wasm32-wasip2/release/carina-provider-github.wasm=github
-carina apply --trust-local-provider /absolute/path/to/target/wasm32-wasip2/release/carina-provider-github.wasm=github
+carina plan
+carina apply
 ```
 
-`carina init` asks you to consent to the component's egress to
-`api.github.com`. Without a terminal (in scripts or CI), pass the source
-as `carina init` prints it: `carina init --accept-egress <source>`.
+`carina init` records separate consent for the component's egress to
+`api.github.com` and its `token` default, `GITHUB_TOKEN`. Without a
+terminal (in scripts or CI), pass the source as `carina init` prints it:
+`carina init --accept-egress <source> --accept-credentials <source>`.
+Init records variable names, without reading credential values.
+
+An explicit secret configuration can select another variable:
+
+```crn
+provider github {
+  token = env("OTHER_VAR")
+}
+```
 
 Run `carina init` again after each rebuild to refresh the installed copy;
 each rebuild asks for consent again.

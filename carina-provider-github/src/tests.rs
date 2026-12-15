@@ -6,7 +6,8 @@ use carina_plugin_sdk::core::resource::{
     ConcreteValue, DeferredValue, Resource as CoreResource, Value as CoreValue,
 };
 use carina_plugin_sdk::core::schema::{
-    CompiledAttributeType, IdentityMode, SchemaKind, SchemaRegistry, TypeError, TypeInSchema,
+    CompiledAttributeType, ConfigSecrecy, IdentityMode, RawShape, SchemaKind, SchemaRegistry,
+    SecretRequirement, TypeError, TypeInSchema,
 };
 use carina_plugin_sdk::protected_material::{RegisteredRequest, RegistrationError};
 use carina_plugin_sdk::protocol::types::{
@@ -84,15 +85,12 @@ fn provider(
     responses: impl IntoIterator<Item = Result<Response<Vec<u8>>, TransportError>>,
 ) -> GithubProvider<FakeApi> {
     let mut provider = uninitialized_provider(responses);
-    provider.token = Some(
-        provider
-            .diagnostics
-            .as_ref()
-            .unwrap()
-            .register_github_token(GithubTokenMaterial::new(TEST_TOKEN.into()))
-            .unwrap(),
-    );
+    provider.initialize(&token_config(TEST_TOKEN)).unwrap();
     provider
+}
+
+fn token_config(token: &str) -> BTreeMap<String, Value> {
+    BTreeMap::from([("token".into(), Value::String(token.into()))])
 }
 
 fn uninitialized_provider(
@@ -1069,107 +1067,55 @@ fn json_error_bodies_without_a_string_message_are_summarized() {
     }
 }
 
-// Each environment test re-executes only itself, so Rust 2024 tests never
-// mutate the process environment while other tests are running.
-fn initialization_in_child(test: &str, token: Option<&std::ffi::OsStr>) -> bool {
-    if std::env::var_os("CARINA_GITHUB_INITIALIZATION_CHILD").is_some() {
-        return true;
-    }
-    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
-    child
-        .args(["--exact", test])
-        .env("CARINA_GITHUB_INITIALIZATION_CHILD", "1")
-        .env_remove("GITHUB_TOKEN");
-    if let Some(token) = token {
-        child.env("GITHUB_TOKEN", token);
-    }
-    let output = child.output().unwrap();
-    assert!(
-        output.status.success(),
-        "initialization subprocess failed: {}",
-        String::from_utf8_lossy(&output.stdout)
-    );
-    false
+#[test]
+fn missing_token_attribute_fails_before_any_request() {
+    assert_initialization_failure(BTreeMap::new());
 }
 
 #[test]
-fn missing_github_token_fails_before_any_request() {
-    if !initialization_in_child("tests::missing_github_token_fails_before_any_request", None) {
-        return;
-    }
-    assert_initialization_failure();
+fn empty_token_attribute_fails_before_any_request() {
+    assert_initialization_failure(token_config(""));
 }
 
 #[test]
-fn empty_github_token_fails_before_any_request() {
-    if !initialization_in_child(
-        "tests::empty_github_token_fails_before_any_request",
-        Some(std::ffi::OsStr::new("")),
-    ) {
-        return;
+fn non_string_token_attribute_is_a_value_free_configuration_error() {
+    for token in [Value::Bool(true), keys(&[TEST_TOKEN])] {
+        assert_initialization_failure(BTreeMap::from([("token".into(), token)]));
     }
-    assert_initialization_failure();
 }
 
-fn assert_initialization_failure() {
+#[test]
+fn token_attribute_has_no_aliases() {
+    assert_initialization_failure(BTreeMap::from([(
+        "github_token".into(),
+        Value::String(TEST_TOKEN.into()),
+    )]));
+}
+
+fn assert_initialization_failure(attrs: BTreeMap<String, Value>) {
     let mut provider = provider([]);
-    let message = provider
-        .initialize(&BTreeMap::new())
-        .unwrap_err()
+    let failure = provider.initialize(&attrs).unwrap_err();
+    assert_eq!(failure.kind(), ProviderErrorKind::InvalidInput);
+    assert!(failure.detail().cause().is_none());
+    let wire = failure
         .with_secrets_for_test(&provider.api.context)
-        .to_wire()
-        .message;
-    assert!(message.contains("GITHUB_TOKEN"));
-    assert!(message.contains("configuration"));
+        .to_wire();
     assert_eq!(
-        message,
-        "GitHub provider configuration: GITHUB_TOKEN must be set and non-empty"
+        wire.message,
+        "GitHub provider configuration: token must be set to a non-empty string"
     );
+    assert!(!serde_json::to_string(&wire).unwrap().contains(TEST_TOKEN));
     assert!(provider.token.is_none());
     assert!(dispatch_create(&provider, &id(), create_request(None)).is_err());
     assert!(provider.api.requests.borrow().is_empty());
-}
-
-#[cfg(unix)]
-#[test]
-fn non_unicode_github_token_is_a_redacted_configuration_error() {
-    use std::os::unix::ffi::OsStrExt;
-
-    let token = std::ffi::OsStr::from_bytes(b"secret-token-\xff");
-    if !initialization_in_child(
-        "tests::non_unicode_github_token_is_a_redacted_configuration_error",
-        Some(token),
-    ) {
-        return;
-    }
-    let mut provider = provider([]);
-    let message = provider
-        .initialize(&BTreeMap::new())
-        .unwrap_err()
-        .with_secrets_for_test(&provider.api.context)
-        .to_wire()
-        .message;
-    assert_eq!(
-        message,
-        "GitHub provider configuration: GITHUB_TOKEN is not valid Unicode"
-    );
-    assert!(!message.contains("secret-token"));
-    assert!(provider.token.is_none());
-    assert!(dispatch_create(&provider, &id(), create_request(None)).is_err());
-    assert!(provider.api.requests.borrow().is_empty());
+    assert!(provider.api.registered_requests.borrow().is_empty());
 }
 
 #[test]
-fn initialize_reads_token_from_environment() {
-    if !initialization_in_child(
-        "tests::initialize_reads_token_from_environment",
-        Some(std::ffi::OsStr::new(TEST_TOKEN)),
-    ) {
-        return;
-    }
+fn initialize_reads_token_from_secret_config() {
     let mut provider = uninitialized_provider([response(201, json!({}))]);
     assert!(matches!(
-        provider.initialize(&BTreeMap::new()).unwrap(),
+        provider.initialize(&token_config(TEST_TOKEN)).unwrap(),
         ReferenceScope::Unavailable
     ));
     assert!(provider.api.requests.borrow().is_empty());
@@ -1192,16 +1138,10 @@ fn initialize_reads_token_from_environment() {
 
 #[test]
 fn failed_registration_clears_the_previous_token_and_never_sends() {
-    if !initialization_in_child(
-        "tests::failed_registration_clears_the_previous_token_and_never_sends",
-        Some(std::ffi::OsStr::new(TEST_TOKEN)),
-    ) {
-        return;
-    }
     let mut provider = provider([]);
     // Closing the owner makes acknowledgement fail, even for an old generation.
     provider.api.context = provider_text::context(&[]);
-    let failure = provider.initialize(&BTreeMap::new()).unwrap_err();
+    let failure = provider.initialize(&token_config(TEST_TOKEN)).unwrap_err();
     assert_eq!(failure.kind(), ProviderErrorKind::Internal);
     assert!(failure.detail().cause().unwrap().is::<RegistrationError>());
     let wire = failure
@@ -1209,7 +1149,7 @@ fn failed_registration_clears_the_previous_token_and_never_sends() {
         .to_wire();
     assert_eq!(
         wire.message,
-        "GitHub provider configuration: failed to register GITHUB_TOKEN"
+        "GitHub provider configuration: failed to register token"
     );
     assert_eq!(
         wire.cause.as_deref(),
@@ -1229,18 +1169,12 @@ fn typed_diagnostics_mask_the_initialized_token_before_any_request() {
     use carina_core::test_utils::provider_text::captured_session;
     use carina_plugin_sdk::{EventLevel, ProviderEvent};
 
-    if !initialization_in_child(
-        "tests::typed_diagnostics_mask_the_initialized_token_before_any_request",
-        Some(std::ffi::OsStr::new(TEST_TOKEN)),
-    ) {
-        return;
-    }
     let (session, events) =
         captured_session(ProviderPlan::state_only().test_session_builder("github", None, None));
     let diagnostics = ProviderDiagnostics::from_session(&session);
     let mut provider = uninitialized_provider([]);
     provider.diagnostics = Some(diagnostics.clone());
-    provider.initialize(&BTreeMap::new()).unwrap();
+    provider.initialize(&token_config(TEST_TOKEN)).unwrap();
     let failure = ProviderError::api_error_caused_by(
         carina_core::provider_text::ProviderText::new(format!("retry after {TEST_TOKEN}")),
         std::io::Error::other(format!("nested {TEST_TOKEN}")),
@@ -1263,12 +1197,6 @@ fn typed_diagnostics_mask_the_initialized_token_before_any_request() {
 #[test]
 fn reinitialization_keeps_older_tokens_masked_in_returned_errors() {
     const PREVIOUS_TOKEN: &str = "previous_github_token_canary";
-    if !initialization_in_child(
-        "tests::reinitialization_keeps_older_tokens_masked_in_returned_errors",
-        Some(std::ffi::OsStr::new(TEST_TOKEN)),
-    ) {
-        return;
-    }
     let mut provider = uninitialized_provider([Ok(Response::builder()
         .status(401)
         .header("x-github-request-id", PREVIOUS_TOKEN)
@@ -1279,15 +1207,8 @@ fn reinitialization_keeps_older_tokens_masked_in_returned_errors() {
             .unwrap(),
         )
         .unwrap())]);
-    provider.token = Some(
-        provider
-            .diagnostics
-            .as_ref()
-            .unwrap()
-            .register_github_token(GithubTokenMaterial::new(PREVIOUS_TOKEN.into()))
-            .unwrap(),
-    );
-    provider.initialize(&BTreeMap::new()).unwrap();
+    provider.initialize(&token_config(PREVIOUS_TOKEN)).unwrap();
+    provider.initialize(&token_config(TEST_TOKEN)).unwrap();
     let failure = provider
         .read(&id(), &identifier(), ReadRequest)
         .unwrap_err();
@@ -1306,15 +1227,9 @@ fn reinitialization_keeps_older_tokens_masked_in_returned_errors() {
 
 #[test]
 fn invalid_token_header_is_a_redacted_configuration_error() {
-    let secret = "secret\ninvalid-header";
-    if !initialization_in_child(
-        "tests::invalid_token_header_is_a_redacted_configuration_error",
-        Some(std::ffi::OsStr::new(secret)),
-    ) {
-        return;
-    }
+    let secret = "invalid_header_token_canary\ninvalid-header";
     let mut provider = provider([]);
-    let failure = provider.initialize(&BTreeMap::new()).unwrap_err();
+    let failure = provider.initialize(&token_config(secret)).unwrap_err();
     assert_eq!(failure.kind(), ProviderErrorKind::InvalidInput);
     assert!(
         failure
@@ -1323,18 +1238,21 @@ fn invalid_token_header_is_a_redacted_configuration_error() {
             .unwrap()
             .is::<http::header::InvalidHeaderValue>()
     );
-    let message = failure
+    let wire = failure
         .with_secrets_for_test(&provider.api.context)
-        .to_wire()
-        .message;
-    assert!(message.contains("GITHUB_TOKEN"));
+        .to_wire();
     assert_eq!(
-        message,
-        "GitHub provider configuration: GITHUB_TOKEN is not a valid authorization header"
+        wire.message,
+        "GitHub provider configuration: token is not a valid authorization header"
     );
-    assert!(!message.contains(secret));
+    assert!(
+        !serde_json::to_string(&wire)
+            .unwrap()
+            .contains("invalid_header_token_canary")
+    );
     assert!(provider.token.is_none());
     assert!(dispatch_create(&provider, &id(), create_request(None)).is_err());
+    assert!(provider.api.requests.borrow().is_empty());
     assert!(provider.api.registered_requests.borrow().is_empty());
 }
 
@@ -1661,7 +1579,7 @@ fn provider_assignability_edges_match_native_witness_and_wire_schema() {
 }
 
 #[test]
-fn provider_schema_is_admitted_and_protected_with_empty_config() {
+fn provider_schema_is_admitted_and_protected_with_required_secret_token() {
     let provider = GithubProvider::<FakeApi>::default();
     assert_eq!(provider.info().name, "github");
     let cache = ProviderSchemaCache::from_provider(&provider).unwrap();
@@ -1673,10 +1591,22 @@ fn provider_schema_is_admitted_and_protected_with_empty_config() {
         wire["resources"][0]["attributes"]["claim_keys"]["attr_type"]["ordered"],
         true
     );
+    let config = cache.config().parts();
+    assert_eq!(config.len(), 1);
     assert_eq!(
-        carina_plugin_sdk::provider_config_schema_to_json(cache.config()).unwrap(),
-        "{}"
+        config["token"].secrecy(),
+        ConfigSecrecy::Secret(SecretRequirement::Required)
     );
+    assert!(matches!(
+        config["token"].attr_type().raw_shape(),
+        RawShape::String { .. }
+    ));
+    let wire: serde_json::Value = serde_json::from_str(
+        &carina_plugin_sdk::provider_config_schema_to_json(cache.config()).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(wire.as_object().unwrap().len(), 1);
+    assert_eq!(wire["token"]["secrecy"], json!({"Secret": "Required"}));
 }
 
 #[test]
