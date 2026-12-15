@@ -73,7 +73,8 @@ RUN_DIR=$WORK_DIR
 MSG_NO_TOKEN='secret attribute token is required'
 MSG_OTHER_UNSET='reads environment variable CARINA_ACC_OTHER_TOKEN, which is not set'
 MSG_NO_CONSENT='requires explicit consent to read environment variables'
-readonly MSG_NO_TOKEN MSG_OTHER_UNSET MSG_NO_CONSENT
+MSG_RUN_INIT="Run \`carina init\`"
+readonly MSG_NO_TOKEN MSG_OTHER_UNSET MSG_NO_CONSENT MSG_RUN_INIT
 
 carina_run() {
     local log=$1
@@ -92,7 +93,8 @@ carina_run() {
                 unset GITHUB_TOKEN
                 ;;
         esac
-        run_logged "$log" "$CARINA_BIN" "$@"
+        # Detach stdin so carina never prompts for credential consent interactively.
+        run_logged "$log" "$CARINA_BIN" "$@" </dev/null
     )
 }
 
@@ -160,9 +162,12 @@ expect_exit() {
 expect_lock_consent() {
     local label=$1 dir=${2:-$WORK_DIR}
     if [[ -f $dir/carina-providers.lock ]] && awk '
-        /^\[/ { credentials = ($0 == "[provider.credentials]") }
+        /^\[/ {
+            credentials = ($0 == "[provider.credentials]")
+            attributes = ($0 == "[provider.credentials.attributes]")
+        }
         credentials && $0 == "consent = \"explicit\"" { consent = 1 }
-        $0 == "token = [\"GITHUB_TOKEN\"]" { token = 1 }
+        attributes && $0 == "token = [\"GITHUB_TOKEN\"]" { token = 1 }
         END { exit !(consent && token) }
     ' "$dir/carina-providers.lock"; then
         record_result PASS "$label" 'credential consent recorded'
@@ -268,7 +273,7 @@ finish() {
     carina_version=unknown
     # Early credential or fixture failures must not invoke carina, even for its version.
     if [[ ${RESULT_ROWS[0]+set} ]]; then
-        carina_version=$(env -u GITHUB_TOKEN "$CARINA_BIN" --version 2>/dev/null) || carina_version=unknown
+        carina_version=$(env -u GITHUB_TOKEN "$CARINA_BIN" --version </dev/null 2>/dev/null) || carina_version=unknown
     fi
     carina_version=${carina_version%%$'\n'*}
     printf '%s\n' '===== carina-provider-github acceptance result (paste from here) =====' || :
@@ -306,7 +311,7 @@ step_8() {
     mkdir -p "$dir" || return 1
     render_step step4.crn "$dir" || return 1
     RUN_AS=no-consent RUN_DIR="$dir" expect_exit 1 'step 8 init without consent refused' --message "$MSG_NO_CONSENT" -- init || return 1
-    RUN_AS=no-token RUN_DIR="$dir" expect_exit 1 'step 8 apply after refused init' apply --auto-approve || return 1
+    RUN_AS=no-token RUN_DIR="$dir" expect_exit 1 'step 8 apply after refused init' --message "$MSG_RUN_INIT" -- apply --auto-approve || return 1
     expect_no_lock 'step 8 no provider lock written' "$dir"
 }
 

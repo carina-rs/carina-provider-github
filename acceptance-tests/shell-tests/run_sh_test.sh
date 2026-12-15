@@ -16,7 +16,7 @@ trap 'exit 143' TERM
 
 # Replace any inherited credential; the test suite uses only this dummy value.
 export GITHUB_TOKEN=dummy-token-value-for-tests-1234
-unset DRY_RUN RESET CARINA_ACC_OTHER_TOKEN STUB_FAIL_ON STUB_LEAK STUB_FILE_LEAK STUB_WAIT_FOR_APPLY STUB_NO_LOCK
+unset DRY_RUN RESET CARINA_ACC_OTHER_TOKEN STUB_FAIL_ON STUB_LEAK STUB_FILE_LEAK STUB_WAIT_FOR_APPLY STUB_NO_LOCK STUB_LOCK_TOKEN_ELSEWHERE
 export CARINA_BIN="$TEST_ROOT/carina"
 export CARINA_GITHUB_WASM="$TEST_ROOT/github.wasm"
 : > "$CARINA_GITHUB_WASM"
@@ -25,6 +25,7 @@ cat > "$CARINA_BIN" <<'STUB'
 #!/bin/bash
 set -euo pipefail
 : > "$STUB_DIR/called"
+if IFS= read -r -t 1 _ 2>/dev/null; then echo data; else echo empty; fi >> "$STUB_DIR/stdin"
 if [[ ${1:-} == --version ]]; then
     [[ ! ${GITHUB_TOKEN+x} ]] || exit 1
     printf '%s\n' 'carina 0.0.0-stub'
@@ -101,8 +102,11 @@ version = 6
 [provider.credentials]
 consent = "explicit"
 [provider.credentials.attributes]
-token = ["GITHUB_TOKEN"]
 LOCK
+                if [[ ${STUB_LOCK_TOKEN_ELSEWHERE:-0} == 1 ]]; then
+                    printf '%s\n' '[provider.egress]' >> ./carina-providers.lock
+                fi
+                printf '%s\n' 'token = ["GITHUB_TOKEN"]' >> ./carina-providers.lock
             fi
             mkdir -p .carina/providers
             printf '%s\n' "${CARINA_ACCEPT_CREDENTIALS-}" > "$STUB_DIR/init-credentials"
@@ -410,6 +414,17 @@ case_real_run() {
     assert_token_absent "$STUB_DIR/calls" "$STUB_DIR/stdout" "$STUB_DIR/stderr"
 }
 
+case_carina_stdin_detached() {
+    new_case || return 1
+    RUN_STATUS=0
+    "$RUNNER" <<< $'y\ny\ny' > "$STUB_DIR/stdout" 2> "$STUB_DIR/stderr" || RUN_STATUS=$?
+    assert_status 0 || return 1
+    if [[ ! -s $STUB_DIR/stdin ]] || grep -qvFx empty "$STUB_DIR/stdin"; then
+        printf '%s\n' 'Carina did not receive empty stdin on every call' >&2
+        return 1
+    fi
+}
+
 case_override_env() {
     new_case || return 1
     CARINA_ACC_OTHER_TOKEN=inherited-must-be-cleared run_acceptance "$RUNNER"
@@ -459,6 +474,15 @@ SHIM
 case_missing_lock_consent() {
     new_case || return 1
     STUB_NO_LOCK=1 run_acceptance "$RUNNER"
+    assert_failure || return 1
+    assert_calls init || return 1
+    assert_result_block || return 1
+    assert_matches "$STUB_DIR/result" '^FAIL[[:space:]]+step 1 credential consent recorded[[:space:]]+credential consent not recorded$'
+}
+
+case_lock_token_elsewhere() {
+    new_case || return 1
+    STUB_LOCK_TOKEN_ELSEWHERE=1 run_acceptance "$RUNNER"
     assert_failure || return 1
     assert_calls init || return 1
     assert_result_block || return 1
@@ -656,9 +680,11 @@ run_case 'fixture source preserves ampersands in the WASM path' case_rendered_so
 run_case 'fixture without a provider placeholder refuses to run' case_provider_placeholder_count 0
 run_case 'fixture with multiple provider placeholders refuses to run' case_provider_placeholder_count 2
 run_case 'real mode completes the lifecycle using the stub' case_real_run
+run_case 'carina children receive empty stdin even when the runner has input' case_carina_stdin_detached
 run_case 'override calls isolate credentials and never fall back to GITHUB_TOKEN' case_override_env
 run_case 'token never appears in child process arguments' case_token_not_in_argv
 run_case 'missing lock consent fails the run' case_missing_lock_consent
+run_case 'lock token outside credential attributes fails the run' case_lock_token_elsewhere
 run_case 'refusal with the wrong message fails the run' case_message_mismatch
 run_case 'reset restores the default subject using the stub' case_reset
 run_case 'reset destroy failure triggers best-effort cleanup' case_reset_destroy_failure

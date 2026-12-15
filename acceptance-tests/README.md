@@ -39,6 +39,7 @@ the run with `CARINA_BIN=/path/to/carina CARINA_GITHUB_WASM=/abs/path/to/carina-
 The WASM path must exist and contain neither `:` nor `,`. The runner appends to
 `CARINA_ACCEPT_EGRESS` and `CARINA_ACCEPT_CREDENTIALS` so init consents to the egress
 host and the `token` default (`GITHUB_TOKEN`), recording only the variable name.
+Carina children get stdin from `/dev/null` so credential consent is never prompted interactively.
 The runner unsets an inherited `CARINA_ACC_OTHER_TOKEN` and, for the override rows,
 exports the token under that name only in the Carina child's environment, never on a command line.
 
@@ -71,7 +72,7 @@ Plan commands use `--detailed-exitcode`; apply and destroy use `--auto-approve`.
 | 5: destroy | Reuse step4.crn | destroy 0; plan 2 | Yes: PASS, 2026-12-15 (f801df9, carina ea90f54) |
 | 6: missing token | step4.crn, GITHUB_TOKEN removed | apply 1 + "secret attribute token is required"; then with token plan 2 | refusal measured offline (ea90f549b); plan 2 unmeasured |
 | 7: override | [step7.crn](oidc_subject/step7.crn): `token = env("CARINA_ACC_OTHER_TOKEN")` | neither set: plan 1 + "…CARINA_ACC_OTHER_TOKEN, which is not set"; only GITHUB_TOKEN: plan 1 (no fallback); only the override: apply 0; plan 0; destroy 0; plan 2 | neither-set measured offline (ea90f549b); others unmeasured |
-| 8: missing consent | step4.crn in a fresh directory, CARINA_ACCEPT_CREDENTIALS removed | init 1 + "requires explicit consent…"; apply 1; no provider lock written | Measured offline (ea90f549b) |
+| 8: missing consent | step4.crn in a fresh directory, CARINA_ACCEPT_CREDENTIALS removed | init 1 + "requires explicit consent…"; apply 1 + "Run `carina init`"; no provider lock written | Measured offline (ea90f549b) |
 | reset (RESET=1) | [step4.crn](oidc_subject/step4.crn) | init 0; apply 0; destroy 0; plan 2 | No (unmeasured) |
 
 The measured run was a normal run (13 checks, cleanup not needed). `RESET=1` has not been run against GitHub yet.
