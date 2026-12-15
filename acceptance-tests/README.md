@@ -2,7 +2,7 @@
 
 The [OIDC subject runner](oidc_subject/run.sh) targets only `carina-test/oidc-subject`.
 It refuses fixtures naming another repository; there is no repository override.
-Steps 1-5 passed against GitHub on 2026-12-15 (checkout f801df9, carina 0.19.0 ea90f54); `RESET=1` remains unmeasured. Steps 6-8 (Part 2) are added; their GitHub rows remain unmeasured. The offline shell tests verify the runner with a stub.
+Steps 1-8 passed against GitHub on 2026-12-15 (checkout d0f8efb, carina 0.19.0 ea90f54; steps 1-5 also on f801df9); `RESET=1` remains unmeasured. The offline shell tests verify the runner with a stub.
 
 ## Running against GitHub (maintainer, in your own terminal)
 
@@ -64,18 +64,18 @@ Plan commands use `--detailed-exitcode`; apply and destroy use `--auto-approve`.
 
 | Step | Fixture change | Expected exit codes | Measured against GitHub |
 | --- | --- | --- | --- |
-| 1: create | [step1.crn](oidc_subject/step1.crn): claims repo, context, job_workflow_ref | init 0; apply 0; plan 0 | Yes: PASS, 2026-12-15 (f801df9, carina ea90f54) |
-| 1: consent recorded | carina-providers.lock after init | `consent = "explicit"`, `token = ["GITHUB_TOKEN"]` | Measured offline (ea90f549b), no token |
-| 2: update | [step2.crn](oidc_subject/step2.crn): claims repo, context | plan 2; apply 0; plan 0 | Yes: PASS, 2026-12-15 (f801df9, carina ea90f54) |
-| 3: reset | [step3.crn](oidc_subject/step3.crn): omit claim_keys | plan 2; apply 0; plan 0 | Yes: PASS, 2026-12-15 (f801df9, carina ea90f54) |
-| 4: customize | [step4.crn](oidc_subject/step4.crn): claim repo; prevent_destroy = false | apply 0; plan 0 | Yes: PASS, 2026-12-15 (f801df9, carina ea90f54) |
-| 5: destroy | Reuse step4.crn | destroy 0; plan 2 | Yes: PASS, 2026-12-15 (f801df9, carina ea90f54) |
-| 6: missing token | step4.crn, GITHUB_TOKEN removed | apply 1 + "secret attribute token is required"; then with token plan 2 | refusal measured offline (ea90f549b); plan 2 unmeasured |
-| 7: override | [step7.crn](oidc_subject/step7.crn): `token = env("CARINA_ACC_OTHER_TOKEN")` | neither set: plan 1 + "…CARINA_ACC_OTHER_TOKEN, which is not set"; only GITHUB_TOKEN: plan 1 (no fallback); only the override: apply 0; plan 0; destroy 0; plan 2 | neither-set measured offline (ea90f549b); others unmeasured |
-| 8: missing consent | step4.crn in a fresh directory, CARINA_ACCEPT_CREDENTIALS removed | init 1 + "requires explicit consent…"; apply 1 + "Run `carina init`"; no provider lock written | Measured offline (ea90f549b) |
+| 1: create | [step1.crn](oidc_subject/step1.crn): claims repo, context, job_workflow_ref | init 0; apply 0; plan 0 | Yes: PASS, 2026-12-15 (d0f8efb, carina ea90f54) |
+| 1: consent recorded | carina-providers.lock after init | `consent = "explicit"`, `token = ["GITHUB_TOKEN"]` | Yes: PASS, 2026-12-15 (d0f8efb, carina ea90f54) |
+| 2: update | [step2.crn](oidc_subject/step2.crn): claims repo, context | plan 2; apply 0; plan 0 | Yes: PASS, 2026-12-15 (d0f8efb, carina ea90f54) |
+| 3: reset | [step3.crn](oidc_subject/step3.crn): omit claim_keys | plan 2; apply 0; plan 0 | Yes: PASS, 2026-12-15 (d0f8efb, carina ea90f54) |
+| 4: customize | [step4.crn](oidc_subject/step4.crn): claim repo; prevent_destroy = false | apply 0; plan 0 | Yes: PASS, 2026-12-15 (d0f8efb, carina ea90f54) |
+| 5: destroy | Reuse step4.crn | destroy 0; plan 2 | Yes: PASS, 2026-12-15 (d0f8efb, carina ea90f54) |
+| 6: missing token | step4.crn, GITHUB_TOKEN removed | apply 1 + "secret attribute token is required"; then with token plan 2 | Yes: PASS, 2026-12-15 (d0f8efb, carina ea90f54) |
+| 7: override | [step7.crn](oidc_subject/step7.crn): `token = env("CARINA_ACC_OTHER_TOKEN")` | neither set: plan 1 + "…CARINA_ACC_OTHER_TOKEN, which is not set"; only GITHUB_TOKEN: plan 1 (no fallback); only the override: apply 0; plan 0; destroy 0; plan 2 | Yes: PASS, 2026-12-15 (d0f8efb, carina ea90f54) |
+| 8: missing consent | step4.crn in a fresh directory, CARINA_ACCEPT_CREDENTIALS removed | init 1 + "requires explicit consent…"; apply 1 + "Run `carina init`"; no provider lock written | Yes: PASS, 2026-12-15 (d0f8efb, carina ea90f54) |
 | reset (RESET=1) | [step4.crn](oidc_subject/step4.crn) | init 0; apply 0; destroy 0; plan 2 | No (unmeasured) |
 
-The measured run was a normal run (13 checks, cleanup not needed). `RESET=1` has not been run against GitHub yet.
+The measured run was a normal run (25 checks, cleanup not needed); the token-free rows were also measured offline with `DRY_RUN=1`. `RESET=1` has not been run against GitHub yet.
 
 A passing run leaves the repository's default subject and removes its temporary state.
 An interrupted or failed run may leave carina-test/oidc-subject with a customized subject; `RESET=1 ./acceptance-tests/oidc_subject/run.sh` puts it back to GitHub's default.
