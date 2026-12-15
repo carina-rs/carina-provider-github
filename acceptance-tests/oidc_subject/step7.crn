@@ -1,0 +1,13 @@
+# Step 7: token override fixture.
+provider github {
+  source = "@PROVIDER_SOURCE@"
+  token  = env("CARINA_ACC_OTHER_TOKEN")
+}
+
+github.actions.OidcSubject {
+  repository = "carina-test/oidc-subject"
+  claim_keys = [repo]
+  directives {
+    prevent_destroy = false
+  }
+}

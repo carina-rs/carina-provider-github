@@ -25,6 +25,8 @@ if [[ ${DRY_RUN:-0} == 1 && ${RESET:-0} == 1 ]]; then
     exit 1
 fi
 
+unset CARINA_ACC_OTHER_TOKEN
+
 readonly REPOSITORY="carina-test/oidc-subject"
 SUITE_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 readonly SUITE_DIR
@@ -66,23 +68,38 @@ FAILED=0
 RESULT_ROWS=()
 NEEDS_CLEANUP=0
 CURRENT_LABEL=''
+RUN_AS=default
+RUN_DIR=$WORK_DIR
+MSG_NO_TOKEN='secret attribute token is required'
+MSG_OTHER_UNSET='reads environment variable CARINA_ACC_OTHER_TOKEN, which is not set'
+MSG_NO_CONSENT='requires explicit consent to read environment variables'
+readonly MSG_NO_TOKEN MSG_OTHER_UNSET MSG_NO_CONSENT
 
 carina_run() {
     local log=$1
     shift
     (
-        cd "$WORK_DIR" || exit 1
+        cd "${RUN_DIR:-$WORK_DIR}" || exit 1
         if [[ ${DRY_RUN:-0} == 1 ]]; then
-            run_logged "$log" env -u GITHUB_TOKEN "$CARINA_BIN" "$@"
-        else
-            run_logged "$log" "$CARINA_BIN" "$@"
+            unset GITHUB_TOKEN
         fi
+        case $RUN_AS in
+            default) ;;
+            no-token) unset GITHUB_TOKEN ;;
+            no-consent) unset GITHUB_TOKEN CARINA_ACCEPT_CREDENTIALS ;;
+            other-only)
+                export CARINA_ACC_OTHER_TOKEN="$GITHUB_TOKEN"
+                unset GITHUB_TOKEN
+                ;;
+        esac
+        run_logged "$log" "$CARINA_BIN" "$@"
     )
 }
 
 render_step() {
-    render_fixture "$SUITE_DIR/$1" "$WORK_DIR/main.crn" || return 1
-    printf 'Rendered fixture: %s -> %s\n' "$SUITE_DIR/$1" "$WORK_DIR/main.crn" || :
+    local dir=${2:-$WORK_DIR}
+    render_fixture "$SUITE_DIR/$1" "$dir/main.crn" || return 1
+    printf 'Rendered fixture: %s -> %s\n' "$SUITE_DIR/$1" "$dir/main.crn" || :
 }
 
 record_result() {
@@ -97,30 +114,74 @@ record_result() {
 }
 
 expect_exit() {
-    local expected=$1 label=$2 status=0
+    local expected=$1 label=$2 status=0 message='' message_missing=0 details
+    local last_log="$WORK_DIR/last.log"
     shift 2
-    if [[ ${1:-} == apply ]]; then
+    if [[ ${1:-} == --message ]]; then
+        message=$2
+        shift 2
+    fi
+    if [[ ${1:-} == -- ]]; then
+        shift
+    fi
+    if [[ ${1:-} == apply && ( $RUN_AS == default || $RUN_AS == other-only ) ]]; then
         NEEDS_CLEANUP=1
     fi
+    : > "$last_log" || return 1
     CURRENT_LABEL=$label
-    carina_run "$LOG" "$@" || status=$?
+    carina_run "$last_log" "$@" || status=$?
     if [[ ${1:-} == destroy && $status == 0 ]]; then
         NEEDS_CLEANUP=0
     fi
     CURRENT_LABEL=''
+    cat "$last_log" >> "$LOG" || return 1
     if ! assert_no_token "$LOG"; then
         record_result FAIL "$label" 'token value found in output'
         printf 'FAIL: %s (token check failed)\n' "$label" >&2
         show_log "$LOG" || :
         return 1
     fi
-    if [[ $status == "$expected" ]]; then
-        record_result PASS "$label" "expected $expected  got $status"
+    details="expected $expected  got $status"
+    if [[ -n $message ]] && ! grep -qF -- "$message" "$last_log"; then
+        message_missing=1
+        details="$details; message missing"
+    fi
+    if [[ $status == "$expected" && $message_missing == 0 ]]; then
+        record_result PASS "$label" "$details"
         printf 'PASS: %s\n' "$label"
     else
-        record_result FAIL "$label" "expected $expected  got $status"
-        printf 'FAIL: %s (expected %s, got %s)\n' "$label" "$expected" "$status" >&2
-        show_log "$LOG" || :
+        record_result FAIL "$label" "$details"
+        printf 'FAIL: %s (%s)\n' "$label" "$details" >&2
+        show_log "$last_log" || :
+        return 1
+    fi
+}
+
+expect_lock_consent() {
+    local label=$1 dir=${2:-$WORK_DIR}
+    if [[ -f $dir/carina-providers.lock ]] && awk '
+        /^\[/ { credentials = ($0 == "[provider.credentials]") }
+        credentials && $0 == "consent = \"explicit\"" { consent = 1 }
+        $0 == "token = [\"GITHUB_TOKEN\"]" { token = 1 }
+        END { exit !(consent && token) }
+    ' "$dir/carina-providers.lock"; then
+        record_result PASS "$label" 'credential consent recorded'
+        printf 'PASS: %s\n' "$label"
+    else
+        record_result FAIL "$label" 'credential consent not recorded'
+        printf 'FAIL: %s (credential consent not recorded)\n' "$label" >&2
+        return 1
+    fi
+}
+
+expect_no_lock() {
+    local label=$1 dir=$2
+    if [[ ! -e $dir/carina-providers.lock ]]; then
+        record_result PASS "$label" 'no provider lock written'
+        printf 'PASS: %s\n' "$label"
+    else
+        record_result FAIL "$label" 'provider lock written'
+        printf 'FAIL: %s (provider lock written)\n' "$label" >&2
         return 1
     fi
 }
@@ -151,7 +212,7 @@ finish() {
     if [[ $NEEDS_CLEANUP == 1 ]]; then
         printf '%s\n' 'Cleaning up' >&2 || :
         if render_step step4.crn; then
-            carina_run "$cleanup_log" destroy --auto-approve || cleanup_status=$?
+            RUN_AS=default RUN_DIR="$WORK_DIR" carina_run "$cleanup_log" destroy --auto-approve || cleanup_status=$?
             assert_no_token "$cleanup_log" || cleanup_token_status=$?
         else
             cleanup_status=1
@@ -230,16 +291,39 @@ trap 'interrupt 143' TERM
 trap 'interrupt 129' HUP
 trap 'interrupt 141' PIPE
 
+step_6_refusal() {
+    render_step step4.crn || return 1
+    RUN_AS=no-token expect_exit 1 'step 6 apply without token refused' --message "$MSG_NO_TOKEN" -- apply --auto-approve
+}
+
+step_7_unset() {
+    render_step step7.crn || return 1
+    RUN_AS=no-token expect_exit 1 'step 7 override variable unset refused' --message "$MSG_OTHER_UNSET" -- plan --detailed-exitcode
+}
+
+step_8() {
+    local dir="$WORK_DIR/no-consent"
+    mkdir -p "$dir" || return 1
+    render_step step4.crn "$dir" || return 1
+    RUN_AS=no-consent RUN_DIR="$dir" expect_exit 1 'step 8 init without consent refused' --message "$MSG_NO_CONSENT" -- init || return 1
+    RUN_AS=no-token RUN_DIR="$dir" expect_exit 1 'step 8 apply after refused init' apply --auto-approve || return 1
+    expect_no_lock 'step 8 no provider lock written' "$dir"
+}
+
 if [[ ${DRY_RUN:-0} == 1 ]]; then
     # Discard an inherited credential before any helper could inspect it.
     unset GITHUB_TOKEN
     render_step step1.crn || exit 1
     expect_exit 0 'dry-run init' init || exit 1
+    expect_lock_consent 'dry-run credential consent recorded' || exit 1
     for fixture in "$SUITE_DIR"/step*.crn; do
         fixture=${fixture##*/}
         render_step "$fixture" || exit 1
         expect_exit 0 "dry-run validate ${fixture%.crn}" validate || exit 1
     done
+    step_6_refusal || exit 1
+    step_7_unset || exit 1
+    step_8 || exit 1
     exit 0
 fi
 
@@ -258,6 +342,7 @@ fi
 step_1() {
     render_step step1.crn || return 1
     expect_exit 0 'step 1 init' init || return 1
+    expect_lock_consent 'step 1 credential consent recorded' || return 1
     expect_exit 0 'step 1 create' apply --auto-approve || return 1
     expect_exit 0 'step 1 no changes' plan --detailed-exitcode
 }
@@ -287,6 +372,20 @@ step_5() {
     expect_exit 2 'step 5 recreation planned' plan --detailed-exitcode
 }
 
-for step in step_1 step_2 step_3 step_4 step_5; do
+step_6() {
+    step_6_refusal || return 1
+    expect_exit 2 'step 6 nothing created' plan --detailed-exitcode
+}
+
+step_7() {
+    step_7_unset || return 1
+    expect_exit 1 'step 7 no fallback to GITHUB_TOKEN' --message "$MSG_OTHER_UNSET" -- plan --detailed-exitcode || return 1
+    RUN_AS=other-only expect_exit 0 'step 7 create via override' apply --auto-approve || return 1
+    RUN_AS=other-only expect_exit 0 'step 7 no changes via override' plan --detailed-exitcode || return 1
+    RUN_AS=other-only expect_exit 0 'step 7 destroy via override' destroy --auto-approve || return 1
+    RUN_AS=other-only expect_exit 2 'step 7 recreation planned via override' plan --detailed-exitcode
+}
+
+for step in step_1 step_2 step_3 step_4 step_5 step_6 step_7 step_8; do
     "$step" || exit 1
 done
