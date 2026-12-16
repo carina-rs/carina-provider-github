@@ -200,11 +200,11 @@ fn normalize_desired_inserts_use_default_for_absent_known_and_deferred_keys() {
     ] {
         let expected_keys = claim_keys.clone();
         let resource = normalize_desired_resource("actions.OidcSubject", claim_keys, None);
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             resource.attributes["use_default"],
             CoreValue::Concrete(ConcreteValue::Bool(expected)),
         );
-        assert_eq!(
+        carina_core::assert_differ_eq!(
             resource.attributes.get("claim_keys"),
             expected_keys.as_ref()
         );
@@ -230,7 +230,7 @@ fn normalize_desired_keeps_existing_use_default() {
                 claim_keys,
                 Some(existing.clone()),
             );
-            assert_eq!(resource.attributes["use_default"], existing);
+            carina_core::assert_differ_eq!(resource.attributes["use_default"], existing);
         }
     }
 }
@@ -243,7 +243,7 @@ fn normalize_desired_preserves_deferred_use_default() {
         )),
     ));
     let resource = normalize_desired_resource("actions.OidcSubject", None, Some(existing.clone()));
-    assert_eq!(resource.attributes["use_default"], existing);
+    carina_core::assert_differ_eq!(resource.attributes["use_default"], existing);
 }
 
 #[test]
