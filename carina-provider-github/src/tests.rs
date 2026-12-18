@@ -1114,10 +1114,7 @@ fn assert_initialization_failure(attrs: BTreeMap<String, Value>) {
 #[test]
 fn initialize_reads_token_from_secret_config() {
     let mut provider = uninitialized_provider([response(201, json!({}))]);
-    assert!(matches!(
-        provider.initialize(&token_config(TEST_TOKEN)).unwrap(),
-        ReferenceScope::Unavailable
-    ));
+    provider.initialize(&token_config(TEST_TOKEN)).unwrap();
     assert!(provider.api.requests.borrow().is_empty());
     // Initialization itself must mask later diagnostics, before the first send.
     let failure = ProviderError::internal_caused_by(
@@ -1354,9 +1351,8 @@ fn schema_use_default_is_provider_populated_bool() {
 fn schema_rejects_authored_use_default() {
     use carina_core::test_utils::admit_resource_attributes;
     use carina_plugin_sdk::core::provider::{
-        BoxFuture, CanonicalProviderConfigAttributes, InitializeOutcomeMint, ProviderFactory,
-        ProviderInitialization, ProviderResult, ProviderSession, ProviderValidationInputs,
-        provider_custom_types_from_factories,
+        BoxFuture, CanonicalProviderConfigAttributes, Provider, ProviderFactory, ProviderResult,
+        ProviderSession, ProviderValidationInputs, provider_custom_types_from_factories,
     };
     use carina_plugin_sdk::core::schema::ValidatedProviderSchemaWitness;
 
@@ -1382,8 +1378,7 @@ fn schema_rejects_authored_use_default() {
         fn create_provider(
             &self,
             _session: &ProviderSession,
-            _mint: InitializeOutcomeMint,
-        ) -> BoxFuture<'_, ProviderResult<ProviderInitialization>> {
+        ) -> BoxFuture<'_, ProviderResult<Box<dyn Provider>>> {
             unreachable!("schema validation does not initialize a provider")
         }
 

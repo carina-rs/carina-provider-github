@@ -8,7 +8,7 @@ mod schema;
 use api::{GithubApi, HttpGithubApi, TransportError};
 use carina_plugin_sdk::core::provider_text::ProviderDiagnostic;
 use carina_plugin_sdk::core::schema::{
-    AssignabilityEdge, AttributeType, ReferenceForms, SecretRequirement, ValidatedConfigSchema,
+    AssignabilityEdge, AttributeType, SecretRequirement, ValidatedConfigSchema,
     ValidatedResourceSchema,
 };
 use carina_plugin_sdk::protected_material::{RegisteredSecret, SecretMaterial};
@@ -16,8 +16,8 @@ use carina_plugin_sdk::types::*;
 use carina_plugin_sdk::{
     CarinaProvider, CreateAttempt, CreateStep, CreateVerdict, DeleteOutcome, DesiredResource,
     DesiredScalar, DesiredValue, DesiredView, Never, NormalizedResource, Pending, PendingDelete,
-    PlanOp, Poll, PollRequest, PollVerdict, ProviderDiagnostics, Resume, ResumeStep, ResumeVerdict,
-    Sent, UpdateOutcome,
+    Poll, PollRequest, PollVerdict, ProviderDiagnostics, Resume, ResumeStep, ResumeVerdict, Sent,
+    UpdateOutcome,
 };
 use http::{Method, Request, Response};
 use serde::Deserialize;
@@ -343,10 +343,6 @@ impl<A: GithubApi> CarinaProvider for GithubProvider<A> {
         resource_schemas()
     }
 
-    fn reference_forms(&self) -> ReferenceForms {
-        ReferenceForms::new()
-    }
-
     fn assignability_edges(&self) -> Vec<AssignabilityEdge> {
         assignability_edges()
     }
@@ -368,10 +364,7 @@ impl<A: GithubApi> CarinaProvider for GithubProvider<A> {
         Ok(())
     }
 
-    fn initialize(
-        &mut self,
-        attrs: &BTreeMap<String, Value>,
-    ) -> Result<ReferenceScope, ProviderError> {
+    fn initialize(&mut self, attrs: &BTreeMap<String, Value>) -> Result<(), ProviderError> {
         self.token = None;
         let token = match attrs.get("token") {
             Some(Value::String(token)) if !token.is_empty() => token.clone(),
@@ -407,7 +400,7 @@ impl<A: GithubApi> CarinaProvider for GithubProvider<A> {
                     .for_provider("github")
                 })?,
         );
-        Ok(ReferenceScope::Unavailable)
+        Ok(())
     }
 
     fn normalize_desired(
@@ -633,14 +626,6 @@ impl<A: GithubApi> CarinaProvider for GithubProvider<A> {
         pending: PendingDelete<Never>,
     ) -> Result<DeleteOutcome<Never>, ProviderError> {
         match pending.token {}
-    }
-
-    fn required_permissions(
-        &self,
-        _id: &ResourceId,
-        _op: PlanOp,
-    ) -> Result<Vec<String>, ProviderError> {
-        Ok(vec![])
     }
 }
 
