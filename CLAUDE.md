@@ -73,8 +73,8 @@ carina-core = { path = "../carina/carina-core" }
 
 ## Provider diagnostics
 
-Protocol 29 (minimum 29) requires a host supporting `carina:provider@0.4.0`.
-The pinned host uses provider lock format 6, saved-plan format 54, and state
+Protocol 30 (minimum 30) requires a host supporting `carina:provider@0.5.0`.
+The pinned host uses provider lock format 6, saved-plan format 55, and state
 format 22. Guest stdout
 and stderr are discarded throughout the component lifetime. Emit additional
 diagnostics through `ProviderDiagnostics::emit` with a typed `ProviderEvent`;
