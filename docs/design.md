@@ -173,7 +173,7 @@ returns a typed provider error with its cause and clears the previous token.
 
 Protocol 30 (minimum 30), with WIT `carina:provider@0.5.0`, discards guest
 stdout and stderr. The pinned host uses provider lock format 6, saved-plan
-format 55, and state format 22. Typed diagnostics use
+format 55, and state format 23. Typed diagnostics use
 `ProviderDiagnostics::emit`; returned errors and these events share the host
 redaction inventory, including earlier token generations. API error messages
 remain opaque until host binding, so the provider keeps no local token copy
