@@ -75,7 +75,7 @@ carina-core = { path = "../carina/carina-core" }
 
 Protocol 30 (minimum 30) requires a host supporting `carina:provider@0.5.0`.
 The pinned host uses provider lock format 6, saved-plan format 55, and state
-format 22. Guest stdout
+format 23. Guest stdout
 and stderr are discarded throughout the component lifetime. Emit additional
 diagnostics through `ProviderDiagnostics::emit` with a typed `ProviderEvent`;
 use `expect_diagnostic` / `panic_diagnostic` for typed panic payloads. The

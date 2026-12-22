@@ -44,7 +44,7 @@ authorizing any HTTP request. Registration failures stop initialization;
 the host masks registered tokens in returned errors and typed diagnostics.
 Guest stdout and stderr are discarded. This component requires Carina
 protocol 30 (minimum 30) and `carina:provider@0.5.0`. The pinned host uses
-provider lock format 6, saved-plan format 55, and state format 22.
+provider lock format 6, saved-plan format 55, and state format 23.
 
 ## Local development
 

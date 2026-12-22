@@ -1351,7 +1351,7 @@ fn schema_use_default_is_provider_populated_bool() {
 fn schema_rejects_authored_use_default() {
     use carina_core::test_utils::admit_resource_attributes;
     use carina_plugin_sdk::core::provider::{
-        BoxFuture, CanonicalProviderConfigAttributes, Provider, ProviderFactory, ProviderResult,
+        BoxFuture, CanonicalProviderConfigAttributes, ProviderFactory, ProviderResult,
         ProviderSession, ProviderValidationInputs, provider_custom_types_from_factories,
     };
     use carina_plugin_sdk::core::schema::ValidatedProviderSchemaWitness;
@@ -1378,7 +1378,7 @@ fn schema_rejects_authored_use_default() {
         fn create_provider(
             &self,
             _session: &ProviderSession,
-        ) -> BoxFuture<'_, ProviderResult<Box<dyn Provider>>> {
+        ) -> BoxFuture<'_, ProviderResult<carina_core::provider::UnboundProvider>> {
             unreachable!("schema validation does not initialize a provider")
         }
 
