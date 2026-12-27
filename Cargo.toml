@@ -10,6 +10,6 @@ resolver = "3"
 version = "0.9.0"
 
 [workspace.dependencies]
-carina-plugin-sdk = { git = "https://github.com/carina-rs/carina", rev = "cf873aabbf5873b8d4802ab0124c5d881e326565" }
-carina-core = { git = "https://github.com/carina-rs/carina", rev = "cf873aabbf5873b8d4802ab0124c5d881e326565" }
-carina-docgen = { git = "https://github.com/carina-rs/carina-provider-aws", rev = "ebfca2b567e3271f9f7e4ed1d7374cf68c2129be" }
+carina-plugin-sdk = { git = "https://github.com/carina-rs/carina", rev = "68e86259025378f95ab7a040fb624f4d0f5d5e78" }
+carina-core = { git = "https://github.com/carina-rs/carina", rev = "68e86259025378f95ab7a040fb624f4d0f5d5e78" }
+carina-docgen = { git = "https://github.com/carina-rs/carina-provider-aws", rev = "a85d46394a03a6948c22d56d64a3f95779bb4ec0" }
