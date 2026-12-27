@@ -46,6 +46,21 @@ Guest stdout and stderr are discarded. This component requires Carina
 protocol 30 (minimum 30) and `carina:provider@0.5.0`. The pinned host uses
 provider lock format 6, saved-plan format 55, and state format 23.
 
+## Verifying a release download
+
+`carina init` verifies what it installs from the registry. To check a file taken from the [GitHub Releases page](https://github.com/carina-rs/carina-provider-github/releases) instead, use the GitHub CLI. Every `v*` release after v0.9.0 carries a build provenance attestation for the WASM and the docs bundle. Look up the commit of the release tag, then require the file to have been built from that tag and commit by the shared build workflow:
+
+```bash
+commit=$(gh api repos/carina-rs/carina-provider-github/commits/v<version> --jq .sha) &&
+gh attestation verify carina-provider-github-v<version>.wasm \
+  --repo carina-rs/carina-provider-github \
+  --source-ref refs/tags/v<version> \
+  --source-digest "$commit" \
+  --signer-workflow carina-rs/provider-release/.github/workflows/build.yml
+```
+
+The docs bundle, `carina-provider-github-v<version>-docs.tar.gz`, is checked the same way. The command exits non-zero if the file has no attestation that matches all of these. Keep the `&&`: if the lookup fails, `$commit` can be empty, and gh skips the check for an empty digest.
+
 ## Local development
 
 Use a Carina CLI compatible with the SDK revision pinned in `Cargo.toml`.

@@ -91,7 +91,7 @@ jobs:
 
   wasm-build:
     name: WASM Build
-    uses: carina-rs/provider-release/.github/workflows/build.yml@23f693069e0481ce3d49a6d55d1a0658ea113917
+    uses: carina-rs/provider-release/.github/workflows/build.yml@254254bd82021d9e4ee56bf4773a1d1876419728
     with:
       provider: carina-provider-github
       name: github
