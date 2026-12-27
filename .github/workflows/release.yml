@@ -16,7 +16,12 @@ jobs:
   build:
     name: Build
     if: github.event_name == 'push'
-    uses: carina-rs/provider-release/.github/workflows/build.yml@23f693069e0481ce3d49a6d55d1a0658ea113917
+    # Used only by build.yml's attest job; its build jobs keep `contents: read`.
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    uses: carina-rs/provider-release/.github/workflows/build.yml@254254bd82021d9e4ee56bf4773a1d1876419728
     with:
       provider: carina-provider-github
       name: github
@@ -41,7 +46,7 @@ jobs:
       contents: write
     steps:
       - name: Create Release
-        uses: carina-rs/provider-release/github-release@23f693069e0481ce3d49a6d55d1a0658ea113917
+        uses: carina-rs/provider-release/github-release@254254bd82021d9e4ee56bf4773a1d1876419728
         with:
           provider: carina-provider-github
 
@@ -58,7 +63,7 @@ jobs:
         # Signing/publish intentionally stay in this job so OIDC job_workflow_ref and the
         # Fulcio SAN remain this release.yml (the registry's trusted-publisher policy points
         # here); bump the SHA only after reviewing the provider-release diff.
-        uses: carina-rs/provider-release/publish@23f693069e0481ce3d49a6d55d1a0658ea113917
+        uses: carina-rs/provider-release/publish@254254bd82021d9e4ee56bf4773a1d1876419728
         with:
           provider: carina-provider-github
           name: github
@@ -73,7 +78,7 @@ jobs:
       id-token: write
     steps:
       - name: Yank from Carina Registry
-        uses: carina-rs/provider-release/yank@23f693069e0481ce3d49a6d55d1a0658ea113917
+        uses: carina-rs/provider-release/yank@254254bd82021d9e4ee56bf4773a1d1876419728
         with:
           name: github
           namespace: carina-rs
