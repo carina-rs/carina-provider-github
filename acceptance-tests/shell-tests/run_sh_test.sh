@@ -457,6 +457,10 @@ args=$*
 args=${args//$'\n'/ }
 printf '%s %s\n' "${0##*/}" "$args" >> "$STUB_DIR/argv"
 SHIM
+        # An rm guard on PATH looks up the next rm on PATH; with the shims still listed it could call this one again.
+        if [[ $name == rm ]]; then
+            printf 'PATH=%q\n' "$PATH" >> "$shim_dir/$name" || return 1
+        fi
         printf 'exec %q "$@"\n' "$binary" >> "$shim_dir/$name" || return 1
         chmod +x "$shim_dir/$name" || return 1
     done
