@@ -122,8 +122,8 @@ dependencies = [
 
 [[package]]
 name = "carina-docgen"
-version = "0.18.0"
-source = "git+https://github.com/carina-rs/carina-provider-aws?rev=7564d23a4595eac8a91e0cc8893c86add7b4bfca#7564d23a4595eac8a91e0cc8893c86add7b4bfca"
+version = "0.19.0"
+source = "git+https://github.com/carina-rs/carina-provider-aws?rev=15d43ecb2362f21b1494f3f613f61193c93fa889#15d43ecb2362f21b1494f3f613f61193c93fa889"
 dependencies = [
  "anyhow",
  "carina-core",
@@ -178,7 +178,7 @@ dependencies = [
 
 [[package]]
 name = "carina-provider-github"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "carina-core",
  "carina-plugin-sdk",
@@ -189,7 +189,7 @@ dependencies = [
 
 [[package]]
 name = "carina-provider-github-docgen"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "carina-docgen",
