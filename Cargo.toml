@@ -7,9 +7,9 @@ default-members = ["carina-provider-github"]
 resolver = "3"
 
 [workspace.package]
-version = "0.12.0"
+version = "0.13.0"
 
 [workspace.dependencies]
 carina-plugin-sdk = { git = "https://github.com/carina-rs/carina", rev = "6c7d56a1a57ae67053f9ec4ae54ee8a54a23ca08" }
 carina-core = { git = "https://github.com/carina-rs/carina", rev = "6c7d56a1a57ae67053f9ec4ae54ee8a54a23ca08" }
-carina-docgen = { git = "https://github.com/carina-rs/carina-provider-aws", rev = "a6a77f42dd879b183308164215fdad837ecb47c6" }
+carina-docgen = { git = "https://github.com/carina-rs/carina-provider-aws", rev = "86b88fdecd72431483ec241e182f246f80506425" }
